@@ -36,10 +36,16 @@
   ]}
 };
 
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization"
+};
+
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" }
+    headers: { "Content-Type": "application/json; charset=utf-8", ...CORS_HEADERS }
   });
 }
 
@@ -62,6 +68,14 @@ async function getAccessToken(env) {
     throw new Error("OAuth token refresh failed: " + JSON.stringify(data));
   }
   return data.access_token;
+}
+
+function normalizeUtcIso(isoStr) {
+  try {
+    return new Date(isoStr).toISOString().replace(".000Z", "Z");
+  } catch {
+    return String(isoStr || "");
+  }
 }
 
 function nextTrendSlots(count, perDay, bookedUtcSet) {
@@ -117,20 +131,38 @@ function extractDriveFileId(url) {
 async function resolveDriveStream(url) {
   const fid = extractDriveFileId(url);
   if (!fid) {
-    const r = await fetch(url, { redirect: "follow" });
+    let parsed;
+    try {
+      parsed = new URL(String(url || "").trim());
+    } catch {
+      throw new Error("Invalid URL: " + url);
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new Error("URL must use http:// or https://");
+    }
+    const r = await fetch(parsed.toString(), { redirect: "follow" });
     if (!r.ok) throw new Error("Failed to fetch video URL: HTTP " + r.status);
     return r;
   }
+
   const dlUrl = "https://drive.usercontent.google.com/download?id=" + encodeURIComponent(fid) + "&export=download&confirm=t";
   let r = await fetch(dlUrl, { redirect: "follow" });
-  const ct = (r.headers.get("content-type") || "").toLowerCase();
+  let ct = (r.headers.get("content-type") || "").toLowerCase();
+
   if (ct.includes("text/html")) {
-    const fallbackUrl = "https://drive.google.com/uc?export=download&confirm=t&id=" + encodeURIComponent(fid);
-    r = await fetch(fallbackUrl, { redirect: "follow" });
+    const htmlText = await r.text();
+    const uuidMatch = htmlText.match(/name="uuid"\s+value="([^"]+)"/);
+    const confirmMatch = htmlText.match(/name="confirm"\s+value="([^"]+)"/);
+    const confirmVal = confirmMatch ? confirmMatch[1] : "t";
+    const retryUrl = uuidMatch
+      ? `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fid)}&export=download&confirm=${encodeURIComponent(confirmVal)}&uuid=${encodeURIComponent(uuidMatch[1])}`
+      : `https://drive.google.com/uc?export=download&confirm=t&id=${encodeURIComponent(fid)}`;
+    r = await fetch(retryUrl, { redirect: "follow" });
+    ct = (r.headers.get("content-type") || "").toLowerCase();
   }
+
   if (!r.ok) throw new Error("Google Drive download failed (ensure file is shared as Anyone with link): HTTP " + r.status);
-  const ct2 = (r.headers.get("content-type") || "").toLowerCase();
-  if (ct2.includes("text/html")) {
+  if (ct.includes("text/html")) {
     throw new Error("Google Drive returned HTML instead of video. Make sure link sharing is 'Anyone with the link' and points to a video file.");
   }
   return r;
@@ -144,29 +176,37 @@ const HTML = `<!doctype html>
 <style>
 :root{--bg:#09090b;--card:rgba(24,24,27,.68);--line:rgba(255,255,255,.09);--tx:#fafafa;--mut:#a1a1aa;--ok:#22c55e;--warn:#eab308;--err:#ef4444}
 *{box-sizing:border-box}
-body{margin:0;background:radial-gradient(65% 40% at 50% 0%,rgba(255,255,255,.045),transparent 70%),var(--bg);color:var(--tx);font:14px/1.5 Inter,system-ui,sans-serif}
+body{margin:0;background:radial-gradient(65% 40% at 50% 0%,rgba(255,255,255,.045),transparent 70%),var(--bg);color:var(--tx);font:14px/1.5 Inter,system-ui,sans-serif;overflow-x:hidden}
 header{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);background:rgba(9,9,11,.78);backdrop-filter:blur(18px);position:sticky;top:0;z-index:20;flex-wrap:wrap}
-h1{font-size:19px;margin:0;flex:1}
+h1{font-size:19px;margin:0;flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 main{max-width:1180px;margin:0 auto;padding:22px;display:grid;gap:18px}
-.card{background:var(--card);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+.card{background:var(--card);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.35);min-width:0}
 h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:0 0 12px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-input,textarea,select{width:100%;background:rgba(9,9,11,.7);color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font:inherit}
+input,textarea,select{width:100%;max-width:100%;background:rgba(9,9,11,.7);color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font:inherit}
 button{background:#fafafa;color:#09090b;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
 button:hover{background:#e4e4e7}
+button:disabled{opacity:.6;cursor:not-allowed}
 button.sec{background:rgba(255,255,255,.06);color:var(--tx);border:1px solid var(--line)}
-.pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mut);display:inline-flex;align-items:center;gap:6px}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mut);display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .ok{color:var(--ok);border-color:rgba(34,197,94,.4)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:10px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-@media(max-width:820px){.two{grid-template-columns:1fr}}
+.two > div{min-width:0}
+.slot-pill{font-size:11px;padding:4px 8px;border-radius:8px;border:1px solid rgba(34,197,94,.3);color:var(--ok);display:flex;justify-content:space-between;gap:6px;align-items:center}
+@media(max-width:820px){
+  main{padding:14px}
+  header{padding:12px 14px}
+  .two{grid-template-columns:1fr}
+  .row select{width:100% !important}
+}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
 </style>
 </head>
 <body>
 <header>
-  <h1><b>Maktrox</b> Studio <span class="pill ok">24/7 Cloudflare Cloud</span></h1>
+  <h1><span><b>Maktrox</b> Studio</span> <span class="pill ok">24/7 Cloudflare Cloud</span></h1>
   <span id="ytBadge" class="pill">Checking YouTube...</span>
 </header>
 <main>
@@ -175,31 +215,32 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
     <p style="color:var(--mut);margin-top:0;font-size:13px">Paste a Google Drive video link (shared as <i>Anyone with the link</i>). Maktrox Studio streams it directly to YouTube with viral SEO Title, Description &amp; Tags and schedules it on the 7-Day Trend Chart.</p>
     <div class="two">
       <div>
-        <label style="font-size:12px;font-weight:600">Google Drive Video URL (or Direct MP4 URL)</label>
-        <input id="drvUrl" placeholder="https://drive.google.com/file/d/.../view" style="margin-top:4px;margin-bottom:10px">
-        <label style="font-size:12px;font-weight:600">Video Topic / Title Hint (for Auto Viral SEO)</label>
+        <label for="drvUrl" style="font-size:12px;font-weight:600">Google Drive Video URL (or Direct MP4 URL)</label>
+        <input id="drvUrl" type="url" placeholder="https://drive.google.com/file/d/.../view" style="margin-top:4px;margin-bottom:10px">
+        <label for="vidHint" style="font-size:12px;font-weight:600">Video Topic / Title Hint (for Auto Viral SEO)</label>
         <input id="vidHint" placeholder="e.g. GTA 6 Lucia & Jason Vice City Police Chase" style="margin-top:4px;margin-bottom:10px">
         <div class="row">
-          <select id="perDay" style="width:auto" onchange="loadChart()">
+          <select id="perDay" aria-label="Videos per day" style="width:auto" onchange="loadChart()">
             <option value="3" selected>3 Videos / Day (Trend Slots)</option>
             <option value="2">2 Videos / Day (Trend Slots)</option>
           </select>
-          <select id="pubMode" style="width:auto">
+          <select id="pubMode" aria-label="Publishing mode" style="width:auto" onchange="updateSlotHint()">
             <option value="schedule" selected>Auto-Schedule Next Trend Slot (publishAt)</option>
             <option value="public">Publish Public Immediately</option>
             <option value="private">Upload Private</option>
           </select>
         </div>
+        <div id="nextSlotHint" style="margin-top:8px;font-size:12px;color:var(--ok)"></div>
       </div>
       <div>
-        <label style="font-size:12px;font-weight:600">Custom Title (optional â€” leave blank for Auto Viral SEO)</label>
+        <label for="customTitle" style="font-size:12px;font-weight:600">Custom Title (optional &mdash; leave blank for Auto Viral SEO)</label>
         <input id="customTitle" placeholder="Leave blank to auto-generate #Shorts title" style="margin-top:4px;margin-bottom:10px">
-        <label style="font-size:12px;font-weight:600">Custom Tags (comma-separated, optional)</label>
+        <label for="customTags" style="font-size:12px;font-weight:600">Custom Tags (comma-separated, optional)</label>
         <input id="customTags" placeholder="GTA 6, Vice City, Rockstar Games, Shorts" style="margin-top:4px;margin-bottom:10px">
         <button id="goBtn" onclick="publishDrive()" style="width:100%;margin-top:4px">Upload &amp; Schedule to YouTube (24/7 Cloud)</button>
       </div>
     </div>
-    <div id="statusMsg" style="margin-top:12px;font-size:13px;color:var(--mut)"></div>
+    <div id="statusMsg" aria-live="polite" style="margin-top:12px;font-size:13px;color:var(--mut)"></div>
   </div>
 
   <div class="card">
@@ -216,33 +257,60 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
 </main>
 <script>
 const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let NEXT_SLOT_PREVIEW = null;
+
+function setStatus(html, tone) {
+  const el = $('statusMsg');
+  el.style.color = tone === 'err' ? 'var(--err)' : (tone === 'ok' ? 'var(--ok)' : 'var(--mut)');
+  el.innerHTML = html;
+}
+
+function updateSlotHint() {
+  const hint = $('nextSlotHint');
+  if (!hint) return;
+  if ($('pubMode').value === 'schedule' && NEXT_SLOT_PREVIEW) {
+    hint.textContent = 'Next slot: ' + NEXT_SLOT_PREVIEW.day + ' · ' + NEXT_SLOT_PREVIEW.publish_at_local + ' (' + NEXT_SLOT_PREVIEW.slot_label + ')';
+  } else {
+    hint.textContent = '';
+  }
+}
+
 async function loadStatus(){
   try{
     const r = await fetch('/api/youtube/status').then(x=>x.json());
     const b = $('ytBadge');
-    if(r.authenticated && r.channel){ b.className='pill ok'; b.textContent='YouTube âœ“ '+r.channel.title+' ('+(r.channel.custom_url||'')+')'; }
+    if(r.authenticated && r.channel){ b.className='pill ok'; b.textContent='YouTube \\u2713 '+r.channel.title+(r.channel.custom_url?' ('+r.channel.custom_url+')':''); }
     else { b.textContent='YouTube: '+(r.error||'Not configured'); }
   }catch(e){}
 }
 async function loadChart(){
   const per = $('perDay').value || 3;
   const d = await fetch('/api/trend-chart?videos_per_day='+per).then(x=>x.json());
+  NEXT_SLOT_PREVIEW = (d.next_slots_preview || [])[0] || null;
+  updateSlotHint();
   $('chartGrid').innerHTML = (d.weekly_chart||[]).map(day => {
     const slots = [...day.slots].sort((a,b)=>a.priority-b.priority).slice(0,Number(per)).sort((a,b)=>a.time.localeCompare(b.time));
-    return '<div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:10px;padding:10px"><div style="font-weight:700;margin-bottom:4px">'+day.day+'</div><div style="font-size:11px;color:var(--mut);margin-bottom:8px">'+day.vibe+'</div><div style="display:flex;flex-direction:column;gap:4px">'+slots.map(s=>'<span class="pill ok" style="font-size:11px;justify-content:space-between">'+s.time+' IST <span>'+s.label+'</span></span>').join('')+'</div></div>';
+    return '<div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0"><div style="font-weight:700;margin-bottom:4px">'+esc(day.day)+'</div><div style="font-size:11px;color:var(--mut);margin-bottom:8px">'+esc(day.vibe)+'</div><div style="display:flex;flex-direction:column;gap:4px">'+slots.map(s=>'<div class="slot-pill"><span>'+esc(s.time)+'</span><span style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(s.label)+'</span></div>').join('')+'</div></div>';
   }).join('');
 }
 async function loadVideos(){
   try{
     const d = await fetch('/api/videos').then(x=>x.json());
     const rows = d.videos || [];
-    $('vidBody').innerHTML = rows.length ? rows.map(v => '<tr><td><b>'+v.title+'</b></td><td><span class="pill '+(v.privacy==='public'?'ok':'')+'">'+v.privacy+(v.publishAt?' Â· '+v.publishAt:'')+'</span></td><td><a href="https://youtu.be/'+v.id+'" target="_blank" style="color:#93c5fd">youtu.be/'+v.id+'</a></td></tr>').join('') : '<tr><td colspan="3" style="color:var(--mut)">No videos yet.</td></tr>';
+    $('vidBody').innerHTML = rows.length ? rows.map(v => '<tr><td><b>'+esc(v.title)+'</b></td><td><span class="pill '+(v.privacy==='public'?'ok':'')+'">'+esc(v.privacy)+(v.publishAt?' &middot; '+esc(v.publishAt):'')+'</span></td><td><a href="https://youtu.be/'+encodeURIComponent(v.id)+'" target="_blank" style="color:#93c5fd">youtu.be/'+esc(v.id)+'</a></td></tr>').join('') : '<tr><td colspan="3" style="color:var(--mut)">No videos yet.</td></tr>';
   }catch(e){}
 }
 async function publishDrive(){
   const url = $('drvUrl').value.trim();
-  if(!url){ alert('Paste a Google Drive video URL first.'); return; }
-  $('goBtn').disabled=true; $('statusMsg').textContent='Streaming video from Google Drive directly to YouTube...';
+  if(!url){ setStatus('Please paste a Google Drive or direct MP4 video URL first.', 'err'); $('drvUrl').focus(); return; }
+  if(!/^https?:\\/\\//i.test(url) && !/^[a-zA-Z0-9_-]{20,}$/.test(url)){
+    setStatus('Invalid URL format. Paste a full https://drive.google.com/... link.', 'err');
+    $('drvUrl').focus();
+    return;
+  }
+  $('goBtn').disabled=true;
+  setStatus('Streaming video from Google Drive directly to YouTube...', 'mut');
   try{
     const res = await fetch('/api/publish-drive',{
       method:'POST',
@@ -257,10 +325,10 @@ async function publishDrive(){
       })
     }).then(x=>x.json());
     if(res.error) throw new Error(res.error);
-    $('statusMsg').innerHTML = 'âœ… <b>Success!</b> Uploaded <b>'+res.title+'</b> ('+res.privacy+(res.publish_at_local?' Â· '+res.publish_at_local:'')+') â€” <a href="'+res.url+'" target="_blank" style="color:#93c5fd">'+res.url+'</a>';
+    setStatus('\\u2705 <b>Success!</b> Uploaded <b>'+esc(res.title)+'</b> ('+esc(res.privacy)+(res.publish_at_local?' &middot; '+esc(res.publish_at_local):'')+') &mdash; <a href="'+esc(res.url)+'" target="_blank" style="color:#93c5fd">'+esc(res.url)+'</a>', 'ok');
     $('drvUrl').value='';
     loadVideos();
-  }catch(e){ $('statusMsg').textContent='âŒ Error: '+e.message; }
+  }catch(e){ setStatus('\\u274c Error: '+esc(e.message), 'err'); }
   $('goBtn').disabled=false;
 }
 loadStatus(); loadChart(); loadVideos();
@@ -269,6 +337,9 @@ loadStatus(); loadChart(); loadVideos();
 
 export default {
   async fetch(request, env) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
     const u = new URL(request.url);
     if (u.pathname === "/" || u.pathname === "/index.html") {
       return new Response(HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
@@ -335,6 +406,9 @@ export default {
     if (u.pathname === "/api/publish-drive" && request.method === "POST") {
       try {
         const body = await request.json();
+        if (!body || !String(body.drive_url || "").trim()) {
+          throw new Error("drive_url is required.");
+        }
         const tok = await getAccessToken(env);
         const seo = buildViralSeo(body.hint || body.custom_title);
         const title = (body.custom_title || seo.title).replace(/[<>]/g, "").slice(0, 100);
@@ -346,11 +420,13 @@ export default {
           const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true", { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
           const pid = cr.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
           if (pid) {
-            const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=15&playlistId=" + encodeURIComponent(pid), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+            const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId=" + encodeURIComponent(pid), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
             const ids = (pr.items || []).map(i => i.snippet?.resourceId?.videoId).filter(Boolean);
             if (ids.length) {
               const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=status&id=" + ids.join(","), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
-              for (const v of (vr.items || [])) { if (v.status?.publishAt) booked.add(v.status.publishAt); }
+              for (const v of (vr.items || [])) {
+                if (v.status?.publishAt) booked.add(normalizeUtcIso(v.status.publishAt));
+              }
             }
           }
         } catch (e) {}
@@ -361,6 +437,7 @@ export default {
         if (body.mode === "public") privacyStatus = "public";
         else if (body.mode === "schedule") {
           const slot = nextTrendSlots(1, body.videos_per_day || 3, booked)[0];
+          if (!slot) throw new Error("No available trend slots found in the next 30 days.");
           publishAt = slot.publish_at_utc;
           publishAtLocal = slot.publish_at_local;
         }
