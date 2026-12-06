@@ -49,6 +49,81 @@ function json(data, status = 200) {
   });
 }
 
+async function getInstagramAccount(env) {
+  if (!env.IG_USER_ID || !env.IG_ACCESS_TOKEN) {
+    throw new Error("Instagram secrets (IG_USER_ID, IG_ACCESS_TOKEN) not configured on Worker.");
+  }
+  const url = `https://graph.facebook.com/v21.0/${encodeURIComponent(env.IG_USER_ID)}?fields=id,username,name,followers_count,media_count&access_token=${encodeURIComponent(env.IG_ACCESS_TOKEN)}`;
+  const r = await fetch(url);
+  const d = await r.json();
+  if (!r.ok || d.error) {
+    throw new Error("Instagram API error: " + JSON.stringify(d.error || d));
+  }
+  return d;
+}
+
+async function publishInstagramReel(env, videoUrl, caption) {
+  if (!env.IG_USER_ID || !env.IG_ACCESS_TOKEN) {
+    throw new Error("Instagram secrets (IG_USER_ID, IG_ACCESS_TOKEN) not configured on Worker.");
+  }
+  const igId = encodeURIComponent(env.IG_USER_ID);
+  const tok = env.IG_ACCESS_TOKEN;
+
+  const createResp = await fetch(`https://graph.facebook.com/v21.0/${igId}/media`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      media_type: "REELS",
+      video_url: videoUrl,
+      caption: String(caption || "").slice(0, 2200),
+      share_to_feed: "true",
+      access_token: tok
+    })
+  });
+  const createData = await createResp.json();
+  if (!createResp.ok || !createData.id) {
+    throw new Error("Instagram Reel container failed: " + JSON.stringify(createData));
+  }
+  const containerId = createData.id;
+
+  // Poll until Meta finishes downloading & processing the video
+  let ready = false;
+  for (let i = 0; i < 20; i++) {
+    await new Promise(res => setTimeout(res, 2000));
+    const stResp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(containerId)}?fields=status_code,status&access_token=${encodeURIComponent(tok)}`);
+    const stData = await stResp.json();
+    if (stData.status_code === "FINISHED") {
+      ready = true;
+      break;
+    }
+    if (stData.status_code === "ERROR" || stData.status_code === "EXPIRED") {
+      throw new Error("Instagram Reel processing failed: " + JSON.stringify(stData));
+    }
+  }
+  if (!ready) {
+    throw new Error("Instagram Reel processing timed out. Check your Instagram account or try a smaller MP4.");
+  }
+
+  const pubResp = await fetch(`https://graph.facebook.com/v21.0/${igId}/media_publish`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      creation_id: containerId,
+      access_token: tok
+    })
+  });
+  const pubData = await pubResp.json();
+  if (!pubResp.ok || !pubData.id) {
+    throw new Error("Instagram Reel publish failed: " + JSON.stringify(pubData));
+  }
+  const mediaResp = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(pubData.id)}?fields=id,permalink&access_token=${encodeURIComponent(tok)}`);
+  const mediaData = await mediaResp.json();
+  return {
+    id: pubData.id,
+    url: mediaData.permalink || ("https://www.instagram.com/reel/" + pubData.id + "/")
+  };
+}
+
 async function getAccessToken(env) {
   if (!env.YT_CLIENT_ID || !env.YT_CLIENT_SECRET || !env.YT_REFRESH_TOKEN) {
     throw new Error("YouTube OAuth secrets not configured on Worker.");
@@ -284,6 +359,7 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
 <header>
   <h1><span><b>Maktrox</b> Studio</span> <span class="pill ok">24/7 Cloudflare Cloud</span></h1>
   <span id="ytBadge" class="pill">Checking YouTube...</span>
+  <span id="igBadge" class="pill">Checking Instagram...</span>
 </header>
 <main>
   <div class="card">
@@ -305,6 +381,10 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
             <option value="public">Publish Public Immediately</option>
             <option value="private">Upload Private</option>
           </select>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="platYt" checked style="width:auto"> YouTube Shorts</label>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer"><input type="checkbox" id="platIg" style="width:auto"> Instagram Reels</label>
         </div>
         <div id="nextSlotHint" style="margin-top:8px;font-size:12px;color:var(--ok)"></div>
       </div>
@@ -328,6 +408,12 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
     <div class="row" style="margin-bottom:10px"><h2 style="flex:1;margin:0">Channel Schedule &amp; Recent Uploads</h2><button class="sec" onclick="loadVideos()" style="padding:5px 12px;font-size:12px">Refresh</button></div>
     <div style="overflow-x:auto">
       <table><thead><tr><th>Title</th><th>Status</th><th>Scheduled Date &amp; Time (IST)</th><th>Link</th></tr></thead><tbody id="vidBody"><tr><td colspan="4" style="color:var(--mut)">Loading...</td></tr></tbody></table>
+    </div>
+  </div>
+  <div class="card">
+    <div class="row" style="margin-bottom:10px"><h2 style="flex:1;margin:0">Instagram Reels &amp; Recent Posts</h2><button class="sec" onclick="loadReels()" style="padding:5px 12px;font-size:12px">Refresh</button></div>
+    <div style="overflow-x:auto">
+      <table><thead><tr><th>Caption</th><th>Type</th><th>Link</th></tr></thead><tbody id="igBody"><tr><td colspan="3" style="color:var(--mut)">Loading...</td></tr></tbody></table>
     </div>
   </div>
 </main>
@@ -358,6 +444,19 @@ async function loadStatus(){
     const b = $('ytBadge');
     if(r.authenticated && r.channel){ b.className='pill ok'; b.textContent='YouTube \\u2713 '+r.channel.title+(r.channel.custom_url?' ('+r.channel.custom_url+')':''); }
     else { b.textContent='YouTube: '+(r.error||'Not configured'); }
+  }catch(e){}
+  try{
+    const ig = await fetch('/api/instagram/status').then(x=>x.json());
+    const b = $('igBadge');
+    if(ig.authenticated && ig.account){ b.className='pill ok'; b.textContent='Instagram \\u2713 @'+ig.account.username; }
+    else { b.textContent='Instagram: Not linked'; b.title=ig.error||'Add IG_USER_ID and IG_ACCESS_TOKEN secrets'; }
+  }catch(e){}
+}
+async function loadReels(){
+  try{
+    const d = await fetch('/api/instagram/reels').then(x=>x.json());
+    const rows = d.reels || [];
+    $('igBody').innerHTML = rows.length ? rows.map(r => '<tr><td>'+esc((r.caption||'').slice(0,80))+'</td><td><span class="pill">'+esc(r.media_type||'REEL')+'</span></td><td><a href="'+esc(r.permalink||'#')+'" target="_blank" style="color:#93c5fd">Open Reel</a></td></tr>').join('') : '<tr><td colspan="3" style="color:var(--mut)">'+esc(d.error||'No Reels yet (or Instagram not linked).')+'</td></tr>';
   }catch(e){}
 }
 async function loadChart(){
@@ -412,8 +511,12 @@ async function publishDrive(){
     $('drvUrl').focus();
     return;
   }
+  const platforms = [];
+  if ($('platYt') && $('platYt').checked) platforms.push('youtube');
+  if ($('platIg') && $('platIg').checked) platforms.push('instagram');
+  if (!platforms.length) { setStatus('Select at least one platform (YouTube Shorts or Instagram Reels).', 'err'); return; }
   $('goBtn').disabled=true;
-  setStatus('Streaming video from Google Drive directly to YouTube...', 'mut');
+  setStatus('Streaming video from Google Drive to ' + platforms.join(' & ') + '...', 'mut');
   try{
     const res = await fetch('/api/publish-drive',{
       method:'POST',
@@ -424,24 +527,32 @@ async function publishDrive(){
         custom_title: $('customTitle').value.trim(),
         custom_tags: $('customTags').value.trim(),
         videos_per_day: Number($('perDay').value||3),
-        mode: $('pubMode').value
+        mode: $('pubMode').value,
+        platforms
       })
     }).then(x=>x.json());
     if(res.error) throw new Error(res.error);
     if(res.batch && Array.isArray(res.uploaded)){
-      const itemsHtml = res.uploaded.map(u => '<li><b>'+esc(u.title)+'</b> ('+esc(u.privacy)+(u.publish_at_local?' &middot; '+esc(u.publish_at_local):'')+') &mdash; <a href="'+esc(u.url)+'" target="_blank" style="color:#93c5fd">'+esc(u.url)+'</a></li>').join('');
+      const itemsHtml = res.uploaded.map(u => {
+        const igPart = u.instagram_url ? ' &middot; <a href="'+esc(u.instagram_url)+'" target="_blank" style="color:#f472b6">IG Reel</a>' : '';
+        const ytPart = u.url ? '<a href="'+esc(u.url)+'" target="_blank" style="color:#93c5fd">'+esc(u.url)+'</a>' : '';
+        return '<li><b>'+esc(u.title)+'</b> ('+esc(u.privacy)+(u.publish_at_local?' &middot; '+esc(u.publish_at_local):'')+') &mdash; '+ytPart+igPart+'</li>';
+      }).join('');
       const errHtml = (res.errors && res.errors.length) ? '<div style="color:var(--warn);margin-top:6px">Skipped/Errors: '+res.errors.map(esc).join('; ')+'</div>' : '';
-      setStatus('\\u2705 <b>Batch Complete!</b> Scheduled '+res.uploaded.length+' video(s):<ul style="margin:6px 0 0 18px;padding:0">'+itemsHtml+'</ul>'+errHtml, 'ok');
+      setStatus('\\u2705 <b>Batch Complete!</b> Processed '+res.uploaded.length+' video(s):<ul style="margin:6px 0 0 18px;padding:0">'+itemsHtml+'</ul>'+errHtml, 'ok');
     } else {
-      setStatus('\\u2705 <b>Success!</b> Uploaded <b>'+esc(res.title)+'</b> ('+esc(res.privacy)+(res.publish_at_local?' &middot; '+esc(res.publish_at_local):'')+') &mdash; <a href="'+esc(res.url)+'" target="_blank" style="color:#93c5fd">'+esc(res.url)+'</a>', 'ok');
+      const igPart = res.instagram_url ? ' &middot; <a href="'+esc(res.instagram_url)+'" target="_blank" style="color:#f472b6">IG Reel</a>' : '';
+      const ytPart = res.url ? '<a href="'+esc(res.url)+'" target="_blank" style="color:#93c5fd">'+esc(res.url)+'</a>' : '';
+      setStatus('\\u2705 <b>Success!</b> Published <b>'+esc(res.title)+'</b> ('+esc(res.privacy)+(res.publish_at_local?' &middot; '+esc(res.publish_at_local):'')+') &mdash; '+ytPart+igPart, 'ok');
     }
     $('drvUrl').value='';
     loadChart();
     loadVideos();
+    loadReels();
   }catch(e){ setStatus('\\u274c Error: '+esc(e.message), 'err'); }
   $('goBtn').disabled=false;
 }
-loadStatus(); loadChart(); loadVideos();
+loadStatus(); loadChart(); loadVideos(); loadReels();
 </script>
 </body></html>`;
 
@@ -462,6 +573,41 @@ export default {
         weekly_chart: Object.keys(TREND_CHART).map(k => ({ weekday: Number(k), ...TREND_CHART[k] })),
         next_slots_preview: nextTrendSlots(Math.max(3, per * 3), per, new Set())
       });
+    }
+    if (u.pathname === "/api/instagram/status") {
+      try {
+        const account = await getInstagramAccount(env);
+        return json({ authenticated: true, account });
+      } catch (e) {
+        return json({ authenticated: false, error: String(e.message || e) });
+      }
+    }
+    if (u.pathname === "/api/instagram/reels") {
+      try {
+        await getInstagramAccount(env);
+        const r = await fetch(`https://graph.facebook.com/v21.0/${encodeURIComponent(env.IG_USER_ID)}/media?fields=id,caption,media_type,permalink,timestamp&limit=10&access_token=${encodeURIComponent(env.IG_ACCESS_TOKEN)}`);
+        const d = await r.json();
+        if (!r.ok || d.error) throw new Error(JSON.stringify(d.error || d));
+        return json({ reels: d.data || [] });
+      } catch (e) {
+        return json({ reels: [], error: String(e.message || e) });
+      }
+    }
+    if (u.pathname === "/api/drive-proxy") {
+      try {
+        const fid = u.searchParams.get("id");
+        if (!fid || !/^[a-zA-Z0-9_-]{10,}$/.test(fid)) {
+          return new Response("Invalid Drive file id", { status: 400 });
+        }
+        const driveResp = await resolveDriveStream(fid);
+        const headers = new Headers();
+        headers.set("Content-Type", driveResp.headers.get("content-type") || "video/mp4");
+        const len = driveResp.headers.get("content-length");
+        if (len) headers.set("Content-Length", len);
+        return new Response(driveResp.body, { status: 200, headers });
+      } catch (e) {
+        return new Response(String(e.message || e), { status: 400 });
+      }
     }
     if (u.pathname === "/api/youtube/status") {
       try {
@@ -550,26 +696,31 @@ export default {
         if (!body || !String(body.drive_url || "").trim()) {
           throw new Error("drive_url is required.");
         }
-        const tok = await getAccessToken(env);
+        const platforms = Array.isArray(body.platforms) && body.platforms.length ? body.platforms : ["youtube"];
+        const wantYt = platforms.includes("youtube");
+        const wantIg = platforms.includes("instagram");
+        const tok = wantYt ? await getAccessToken(env) : null;
 
         // Check already scheduled publishAt timestamps & existing titles to avoid collisions/duplicates
         const booked = new Set();
         const usedTitles = new Set();
-        try {
-          const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true", { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
-          const pid = cr.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
-          if (pid) {
-            const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId=" + encodeURIComponent(pid), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
-            const ids = (pr.items || []).map(i => i.snippet?.resourceId?.videoId).filter(Boolean);
-            if (ids.length) {
-              const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + ids.join(","), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
-              for (const v of (vr.items || [])) {
-                if (v.status?.publishAt) booked.add(normalizeUtcIso(v.status.publishAt));
-                if (v.snippet?.title) usedTitles.add(String(v.snippet.title).toLowerCase());
+        if (wantYt) {
+          try {
+            const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true", { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+            const pid = cr.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+            if (pid) {
+              const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId=" + encodeURIComponent(pid), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+              const ids = (pr.items || []).map(i => i.snippet?.resourceId?.videoId).filter(Boolean);
+              if (ids.length) {
+                const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + ids.join(","), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+                for (const v of (vr.items || [])) {
+                  if (v.status?.publishAt) booked.add(normalizeUtcIso(v.status.publishAt));
+                  if (v.snippet?.title) usedTitles.add(String(v.snippet.title).toLowerCase());
+                }
               }
             }
-          }
-        } catch (e) {}
+          } catch (e) {}
+        }
 
         async function uploadOne(sourceUrl, fallbackHint, batchIdx = 0) {
           const rawForSeo = body.custom_title || body.hint || fallbackHint;
@@ -581,49 +732,69 @@ export default {
           let privacyStatus = "private";
           let publishAt = null;
           let publishAtLocal = null;
-          if (body.mode === "public") privacyStatus = "public";
-          else if (body.mode === "schedule") {
-            const slot = nextTrendSlots(1, body.videos_per_day || 3, booked)[0];
-            if (!slot) throw new Error("No available trend slots found in the next 30 days.");
-            publishAt = slot.publish_at_utc;
-            publishAtLocal = slot.publish_at_local;
+          let ytId = null;
+          let ytUrl = null;
+          let igId = null;
+          let igUrl = null;
+
+          if (wantYt) {
+            if (body.mode === "public") privacyStatus = "public";
+            else if (body.mode === "schedule") {
+              const slot = nextTrendSlots(1, body.videos_per_day || 3, booked)[0];
+              if (!slot) throw new Error("No available trend slots found in the next 30 days.");
+              publishAt = slot.publish_at_utc;
+              publishAtLocal = slot.publish_at_local;
+            }
+
+            const driveResp = await resolveDriveStream(sourceUrl);
+            const contentLen = driveResp.headers.get("content-length");
+
+            const ytMeta = {
+              snippet: { title, description: seo.description, tags, categoryId: "20" },
+              status: { privacyStatus, selfDeclaredMadeForKids: false, ...(publishAt ? { publishAt } : {}) }
+            };
+            const initHeaders = {
+              Authorization: "Bearer " + tok,
+              "Content-Type": "application/json; charset=UTF-8",
+              "X-Upload-Content-Type": "video/mp4"
+            };
+            if (contentLen) initHeaders["X-Upload-Content-Length"] = contentLen;
+
+            const initResp = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+              method: "POST",
+              headers: initHeaders,
+              body: JSON.stringify(ytMeta)
+            });
+            if (!initResp.ok) throw new Error("YouTube upload init failed: " + await initResp.text());
+            const uploadUrl = initResp.headers.get("location");
+            if (!uploadUrl) throw new Error("YouTube did not return resumable upload location.");
+
+            const putHeaders = { "Content-Type": "video/mp4" };
+            if (contentLen) putHeaders["Content-Length"] = contentLen;
+            const putResp = await fetch(uploadUrl, { method: "PUT", headers: putHeaders, body: driveResp.body });
+            const upData = await putResp.json();
+            if (!putResp.ok || !upData.id) throw new Error("YouTube upload failed: " + JSON.stringify(upData));
+            ytId = upData.id;
+            ytUrl = "https://youtu.be/" + upData.id;
           }
 
-          const driveResp = await resolveDriveStream(sourceUrl);
-          const contentLen = driveResp.headers.get("content-length");
-
-          const ytMeta = {
-            snippet: { title, description: seo.description, tags, categoryId: "20" },
-            status: { privacyStatus, selfDeclaredMadeForKids: false, ...(publishAt ? { publishAt } : {}) }
-          };
-          const initHeaders = {
-            Authorization: "Bearer " + tok,
-            "Content-Type": "application/json; charset=UTF-8",
-            "X-Upload-Content-Type": "video/mp4"
-          };
-          if (contentLen) initHeaders["X-Upload-Content-Length"] = contentLen;
-
-          const initResp = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
-            method: "POST",
-            headers: initHeaders,
-            body: JSON.stringify(ytMeta)
-          });
-          if (!initResp.ok) throw new Error("YouTube upload init failed: " + await initResp.text());
-          const uploadUrl = initResp.headers.get("location");
-          if (!uploadUrl) throw new Error("YouTube did not return resumable upload location.");
-
-          const putHeaders = { "Content-Type": "video/mp4" };
-          if (contentLen) putHeaders["Content-Length"] = contentLen;
-          const putResp = await fetch(uploadUrl, { method: "PUT", headers: putHeaders, body: driveResp.body });
-          const upData = await putResp.json();
-          if (!putResp.ok || !upData.id) throw new Error("YouTube upload failed: " + JSON.stringify(upData));
+          if (wantIg) {
+            const fid = extractDriveFileId(sourceUrl);
+            const igVideoUrl = fid ? `${u.origin}/api/drive-proxy?id=${encodeURIComponent(fid)}` : sourceUrl;
+            const igCaption = `${title}\n\n${seo.description}`;
+            const igRes = await publishInstagramReel(env, igVideoUrl, igCaption);
+            igId = igRes.id;
+            igUrl = igRes.url;
+          }
 
           return {
             ok: true,
-            id: upData.id,
-            url: "https://youtu.be/" + upData.id,
+            id: ytId || igId,
+            url: ytUrl,
+            instagram_id: igId,
+            instagram_url: igUrl,
             title,
-            privacy: privacyStatus,
+            privacy: wantYt ? privacyStatus : "instagram",
             publish_at_utc: publishAt,
             publish_at_local: publishAtLocal
           };
