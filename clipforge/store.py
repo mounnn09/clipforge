@@ -11,8 +11,14 @@ log = logging.getLogger("clipforge.store")
 _lock = threading.RLock()
 
 
-def folder(cid):
-    return config.clips_dir() / cid
+def folder(cid: str) -> Path:
+    if not cid or any(sep in cid for sep in ("/", "\\", "\x00")) or cid in (".", ".."):
+        raise ValueError(f"Invalid clip id: {cid!r}")
+    base = config.clips_dir().resolve()
+    target = (base / cid).resolve()
+    if not target.is_relative_to(base) or target == base:
+        raise ValueError(f"Clip id escapes clips directory: {cid!r}")
+    return target
 
 
 def save(cid, meta):

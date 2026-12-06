@@ -326,8 +326,8 @@ def auto_seo_and_schedule_clips(
         return {"scheduled": [], "errors": ["No clips provided."]}
 
     slots = compute_next_trend_slots(len(clip_ids), videos_per_day=videos_per_day, timezone_name=timezone_name)
-    quota = youtube.get_quota_status() if hasattr(youtube, "get_quota_status") else {"remaining": 10000}
-    rem_quota = int(quota.get("remaining", 0))
+    quota = youtube.get_quota_status() if hasattr(youtube, "get_quota_status") else {"units_remaining": 10000}
+    rem_quota = int(quota.get("units_remaining", quota.get("remaining", 0)))
     yt_ok = youtube.is_authenticated()
 
     results: List[Dict[str, Any]] = []
@@ -387,7 +387,7 @@ def auto_seo_and_schedule_clips(
                     conn.execute("UPDATE schedules SET status = 'scheduled_on_youtube' WHERE schedule_id = ?;", (sched["schedule_id"],))
                     conn.commit()
                 yt_scheduled = True
-                yt_url = up.get("url")
+                yt_url = up.get("youtube_url") or up.get("url")
                 note = f"Uploaded to YouTube as Private with publishAt ({slot['day']} {slot['time_local']} IST) — Laptop can stay OFF."
 
             results.append({

@@ -7,7 +7,12 @@ import subprocess, tempfile, time
 from pathlib import Path
 from . import config, store, ai
 
-FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "C:/Windows/Fonts/segoeui.ttf",
+)
+FONT = next((p for p in _FONT_CANDIDATES if Path(p).exists()), _FONT_CANDIDATES[0])
 SPEC = {
     "portrait": dict(w=1080, h=1920, aspect="9:16", ref="720:1280",
                      fmt="Aspect ratio: PORTRAIT 9:16 (vertical, for YouTube Shorts), 1080 x 1920. Keep all text inside the top 60% of the image and away from the right edge (Shorts buttons cover the bottom and right)."),

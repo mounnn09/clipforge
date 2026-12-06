@@ -424,6 +424,8 @@ def synthesize_multi_speaker(
             turn_audios.append(pause_samples)
             current_time_offset += 0.25
 
+    if not turn_audios:
+        raise ValueError("No speaker turns were synthesized.")
     combined_audio = np.concatenate(turn_audios, axis=0)
     total_dur = round(len(combined_audio) / float(sr), 2)
 

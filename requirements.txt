@@ -9,3 +9,9 @@ anthropic
 pyyaml
 opencv-python-headless<5
 python-multipart
+soundfile
+psutil
+requests
+gdown
+kokoro-onnx
+onnxruntime

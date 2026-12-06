@@ -15,7 +15,7 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 import numpy as np
-from . import ai_local, config
+from . import ai_local, config, hardware
 
 log = logging.getLogger("clipforge.audio")
 
@@ -144,7 +144,7 @@ def unload_whisper_models() -> None:
     with _lock:
         _whisper_models.clear()
         _whisper_active_device.clear()
-    ai_local.release_gpu_memory() if hasattr(ai_local, "release_gpu_memory") else None
+    hardware.release_gpu_memory()
 
 
 def extract_pcm_audio(video_path: Path, start_sec: float = 0.0, duration_sec: Optional[float] = None) -> np.ndarray:

@@ -712,7 +712,7 @@
                 </div>
                 <label class="pill" style="cursor:pointer;width:100%;justify-content:space-between;padding:6px 10px">
                     <span>Auto-post</span>
-                    <span><input type="checkbox" id="ap" style="width:auto;vertical-align:middle"> <span id="apmsg"></span></span>
+                    <span><input type="checkbox" id="ap" onchange="toggleAutopost(this.checked)" style="width:auto;vertical-align:middle"> <span id="apmsg"></span></span>
                 </label>
                 <div class="mut" style="font-size:11px;margin-top:8px;line-height:1.35">Local NVENC rendering &amp; Ollama AI ($0.00).</div>
             </div>
@@ -1973,9 +1973,9 @@
 
                         <div style="margin-top:14px">
                             <div class="row"><label style="font-size:12px;font-weight:600">Manual Pan
-                                    Offset</label><span class="mut" id="panVal">0px</span></div>
-                            <input type="range" id="edPanOffset" min="-250" max="250" value="0" step="10"
-                                oninput="$('panVal').textContent=this.value+'px'">
+                                    Offset</label><span class="mut" id="panValPreview">0px</span></div>
+                            <input type="range" id="edPanOffsetPreview" min="-250" max="250" value="0" step="10"
+                                oninput="syncPanOffset(this.value)">
                         </div>
                     </div>
 
@@ -2019,7 +2019,7 @@
                                 <div class="row"><label style="font-size:12px;font-weight:600">Manual Pan
                                         Offset</label><span class="mut" id="panVal">0px</span></div>
                                 <input type="range" id="edPanOffset" min="-250" max="250" value="0" step="10"
-                                    oninput="$('panVal').textContent=this.value+'px'">
+                                    oninput="syncPanOffset(this.value)">
                             </div>
 
                             <div style="margin-top:14px">
@@ -2717,7 +2717,22 @@
     </div>
 
     <script>
-        const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+        const $ = id => document.getElementById(id), esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        function syncPanOffset(val) {
+            if ($('edPanOffset')) $('edPanOffset').value = val;
+            if ($('edPanOffsetPreview')) $('edPanOffsetPreview').value = val;
+            if ($('panVal')) $('panVal').textContent = val + 'px';
+            if ($('panValPreview')) $('panValPreview').textContent = val + 'px';
+        }
+        async function toggleAutopost(enabled) {
+            try {
+                await api('/autopost?enabled=' + encodeURIComponent(Boolean(enabled)), 'POST');
+                if ($('apmsg')) $('apmsg').textContent = enabled ? '· active' : '';
+            } catch (e) {
+                if ($('ap')) $('ap').checked = !enabled;
+                alert('Failed to update auto-post: ' + e.message);
+            }
+        }
         const api = (p, m = 'GET', b) => fetch('/api' + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }).then(async r => { if (!r.ok) throw new Error((await r.json()).detail || r.statusText); return r.json() });
 
         let editing = false, sig = '', dirDirty = false, TAB = 'clips', selectedFile = null, MODES = {}, PRESETS = {};
@@ -2905,7 +2920,7 @@
                     $('pubChanTitle').textContent = `${st.channel.title} ${st.channel.custom_url ? '(' + st.channel.custom_url + ')' : ''}`;
                     $('pubChanMeta').textContent = `Subscribers: ${Number(st.channel.subscriber_count).toLocaleString()} · Videos: ${st.channel.video_count} · Total Views: ${Number(st.channel.view_count).toLocaleString()}`;
                     if (st.channel.avatar_url) {
-                        $('pubChanAvatar').innerHTML = `<img src="${st.channel.avatar_url}" style="width:100%;height:100%;object-fit:cover">`;
+                        $('pubChanAvatar').innerHTML = `<img src="${esc(st.channel.avatar_url)}" style="width:100%;height:100%;object-fit:cover">`;
                     }
                     $('pubChanActions').innerHTML = `
     <span class="pill ok">Connected</span>
@@ -2957,7 +2972,7 @@
                     const actions = $('pubChanActions');
                     if (actions) {
                         actions.innerHTML = `
-        <a href="${res.auth_url}" target="_blank" class="ok" style="display:inline-flex;align-items:center;padding:9px 16px;border-radius:8px;font-weight:700;text-decoration:none;background:var(--ok);color:#000;font-size:13px">
+        <a href="${esc(res.auth_url)}" target="_blank" class="ok" style="display:inline-flex;align-items:center;padding:9px 16px;border-radius:8px;font-weight:700;text-decoration:none;background:var(--ok);color:#000;font-size:13px">
           👉 Click to Open Google Sign-In Tab
         </a>
         <a href="/YOUTUBE_SETUP.md" target="_blank" class="pill" style="text-decoration:none">📖 Setup Guide</a>
@@ -3610,8 +3625,7 @@
             $('edReframingMode').value = rfMode;
 
             const pan = (c.editing_plan && c.editing_plan.reframing && c.editing_plan.reframing.manual_pan_offset) || 0;
-            $('edPanOffset').value = pan;
-            $('panVal').textContent = pan + 'px';
+            syncPanOffset(pan);
 
             const zoom = (c.editing_plan && c.editing_plan.zoom_instructions && c.editing_plan.zoom_instructions[0]) ? c.editing_plan.zoom_instructions[0].zoom_factor : 1.08;
             $('edZoom').value = zoom;

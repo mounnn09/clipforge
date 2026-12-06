@@ -113,7 +113,7 @@ def generate_narration_script(
         neon_scenes = [s for s in scenes if s.get("metrics", {}).get("neon_aesthetic")]
         if len(neon_scenes) >= 2:
             resolved_mode = "graphics_analysis"
-        elif any(s.get("metrics", {}).get("lighting_style") == "florida_golden_hour" for s in scenes):
+        elif any(s.get("metrics", {}).get("lighting_style") in ("florida_golden_hour", "warm_golden_hour") for s in scenes):
             resolved_mode = "cinematic_breakdown"
         else:
             resolved_mode = "gaming_technology"
@@ -154,7 +154,7 @@ def generate_narration_script(
             "hook": comm_script.get("hook", custom_hook or "Look closely at this sequence."),
             "scene_context": comm_script.get("scene_explanation", "This sequence showcases impressive open-world rendering."),
             "visual_observation": comm_script.get("technical_observations", "High-precision surface shaders respond in real-time."),
-            "technical_insight": comm_script.get("educational_commentary", "Deferred lighting enables hundreds of dynamic light sources."),
+            "technical_insight": comm_script.get("educational_commentary", comm_script.get("explanation", comm_script.get("technical_observations", "Deferred lighting enables hundreds of dynamic light sources."))),
             "conclusion": comm_script.get("ending", "What visual detail stood out to you? Share your thoughts below.")
         }
         llm_telemetry = comm_res.get("llm_telemetry")

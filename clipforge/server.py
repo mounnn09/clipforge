@@ -311,6 +311,14 @@ def index():
     return resp
 
 
+@app.get("/YOUTUBE_SETUP.md")
+def youtube_setup_doc():
+    doc = config.ROOT / "YOUTUBE_SETUP.md"
+    if not doc.exists():
+        raise HTTPException(404, "YOUTUBE_SETUP.md not found")
+    return FileResponse(doc, media_type="text/markdown; charset=utf-8")
+
+
 def _serialize_jobs_for_ui(limit: int = 30):
     persisted = job_manager.list_jobs(limit=limit)
     seen = {j["id"] for j in persisted}

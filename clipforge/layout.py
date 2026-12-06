@@ -19,21 +19,22 @@ def detect_cam(path, n=10):
     import cv2
     W, H, dur = probe(path)
     casc = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
-    tmp = Path(tempfile.mkdtemp())
     boxes = []
-    for i in range(n):
-        t = dur * (i + 0.5) / n
-        f = tmp / f"{i}.jpg"
-        subprocess.run([config.FFMPEG, "-y", "-v", "error", "-ss", str(t), "-i", str(path), "-frames:v", "1",
-                        "-vf", "scale=960:-2", str(f)])
-        img = cv2.imread(str(f))
-        if img is None:
-            continue
-        g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        sc = W / img.shape[1]
-        for (x, y, w, h) in casc.detectMultiScale(g, 1.1, 6, minSize=(30, 30)):
-            if h * sc < 0.30 * H:                       # webcam faces are small; ignore close-ups
-                boxes.append([x * sc, y * sc, w * sc, h * sc])
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp = Path(tmp_dir)
+        for i in range(n):
+            t = dur * (i + 0.5) / n
+            f = tmp / f"{i}.jpg"
+            subprocess.run([config.FFMPEG, "-y", "-v", "error", "-ss", str(t), "-i", str(path), "-frames:v", "1",
+                            "-vf", "scale=960:-2", str(f)])
+            img = cv2.imread(str(f))
+            if img is None:
+                continue
+            g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            sc = W / img.shape[1]
+            for (x, y, w, h) in casc.detectMultiScale(g, 1.1, 6, minSize=(30, 30)):
+                if h * sc < 0.30 * H:                       # webcam faces are small; ignore close-ups
+                    boxes.append([x * sc, y * sc, w * sc, h * sc])
     if len(boxes) < 3:
         return None
     b = np.array(boxes)

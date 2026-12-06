@@ -550,7 +550,7 @@ def _classify_window_moments(
         type_scores["multiplayer_interaction"] += 0.22
     if timeline_segments:
         over_tl = [t for t in timeline_segments if float(t.get("end", 0)) >= window_start and float(t.get("start", 0)) <= window_end]
-        if any(t.get("narrative_role") == "climax" for t in over_tl):
+        if any(t.get("narrative_role") in ("climax", "peak_or_climax") for t in over_tl):
             type_scores["dramatic_scene"] += 0.20
 
     ranked_types = sorted(type_scores.items(), key=lambda kv: kv[1], reverse=True)

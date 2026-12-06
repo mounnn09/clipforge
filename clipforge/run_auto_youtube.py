@@ -153,18 +153,20 @@ def run_pipeline(
     orchestrator._run_orchestration_thread(job_id)
 
     # Verify result
-    job_status = database.get_workflow_job(job_id)
-    if job_status.get("status") == "error":
+    job_status = database.get_workflow_job(job_id) or {}
+    if job_status.get("status") in ("failed", "error"):
         err_msg = job_status.get("error_message", "Unknown error in orchestration pipeline.")
         raise RuntimeError(f"Pipeline execution failed: {err_msg}")
 
-    # Find the created clip
-    clips = store.all_clips()
-    if not clips:
-        raise RuntimeError("No clip was produced by the orchestration pipeline.")
-
-    # Match newly produced clip
-    new_clip = clips[0]
+    # Match newly produced clip from job result (fallback to newest clip)
+    result_clip_id = (job_status.get("result") or {}).get("clip_id")
+    if result_clip_id:
+        new_clip = store.load(result_clip_id)
+    else:
+        clips = store.all_clips()
+        if not clips:
+            raise RuntimeError("No clip was produced by the orchestration pipeline.")
+        new_clip = clips[0]
     clip_id = new_clip["id"]
     log.info(f"Generated Clip ID: {clip_id}")
     log.info(f"Title: {new_clip.get('title')}")
