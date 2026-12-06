@@ -513,6 +513,37 @@ export default {
         return json({ videos: [], error: String(e.message || e) });
       }
     }
+    if (u.pathname === "/api/videos/update-metadata" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const vid = String(body.id || "").trim();
+        if (!vid) throw new Error("Video id is required.");
+        const tok = await getAccessToken(env);
+        const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet&id=" + encodeURIComponent(vid), {
+          headers: { Authorization: "Bearer " + tok }
+        }).then(x => x.json());
+        const item = (vr.items || [])[0];
+        if (!item) throw new Error("Video not found on channel: " + vid);
+
+        const snippet = {
+          ...item.snippet,
+          title: String(body.title || item.snippet.title).replace(/[<>]/g, "").slice(0, 100),
+          description: String(body.description ?? item.snippet.description ?? "").replace(/[<>]/g, "").slice(0, 4950),
+          tags: Array.isArray(body.tags) ? body.tags.map(t => String(t).trim()).filter(Boolean).slice(0, 25) : (item.snippet.tags || []),
+          categoryId: item.snippet.categoryId || "20"
+        };
+        const upd = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet", {
+          method: "PUT",
+          headers: { Authorization: "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8" },
+          body: JSON.stringify({ id: vid, snippet })
+        });
+        const updData = await upd.json();
+        if (!upd.ok) throw new Error("YouTube metadata update failed: " + JSON.stringify(updData));
+        return json({ ok: true, id: vid, title: updData.snippet?.title, tags_count: (updData.snippet?.tags || []).length });
+      } catch (e) {
+        return json({ error: String(e.message || e) }, 400);
+      }
+    }
     if (u.pathname === "/api/publish-drive" && request.method === "POST") {
       try {
         const body = await request.json();
