@@ -105,10 +105,53 @@ function nextTrendSlots(count, perDay, bookedUtcSet) {
   return out;
 }
 
-function buildViralSeo(rawHint) {
-  const clean = String(rawHint || "GTA 6 Gameplay Moment").replace(/[<>]/g, "").replace(/[_-]+/g, " ").trim();
-  const base = clean.length > 5 ? clean : "Insane GTA 6 Next-Gen Detail";
-  const title = (base.toLowerCase().includes("#shorts") ? base : (base.slice(0, 88) + " #Shorts")).slice(0, 100);
+const VIRAL_TITLE_POOL = [
+  "Insane GTA 6 Next-Gen Physics Detail",
+  "This Vice City Lighting Detail Blew Everyone Away",
+  "Hidden GTA 6 Detail You Probably Missed",
+  "GTA 6 Night Reflections Look Unreal",
+  "Rockstar Quietly Packed This Into GTA 6",
+  "Next-Gen Open World Realism in GTA 6",
+  "Wait Until You See This GTA 6 Moment",
+  "Why GTA 6 Looks Years Ahead of Everything",
+  "GTA 6 Street Atmosphere Is Next Level",
+  "Every Frame of GTA 6 Has Crazy Details"
+];
+
+function isGenericFilename(s) {
+  if (!s) return true;
+  if (/^\d+$/.test(s)) return true;
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return true;
+  if (/^(copy of\s*)?[\d_\s()]+$/i.test(s)) return true;
+  return s.length <= 5;
+}
+
+function buildViralSeo(rawHint, index = 0, usedTitles = new Set()) {
+  const clean = String(rawHint || "").replace(/[<>]/g, "").replace(/[_-]+/g, " ").trim();
+  let base;
+  if (isGenericFilename(clean)) {
+    const startIdx = index % VIRAL_TITLE_POOL.length;
+    base = VIRAL_TITLE_POOL[startIdx];
+    for (let k = 0; k < VIRAL_TITLE_POOL.length; k++) {
+      const cand = VIRAL_TITLE_POOL[(startIdx + k) % VIRAL_TITLE_POOL.length];
+      const candTitle = (cand.slice(0, 88) + " #Shorts").slice(0, 100);
+      if (!usedTitles.has(candTitle.toLowerCase())) {
+        base = cand;
+        break;
+      }
+    }
+  } else {
+    base = clean;
+  }
+
+  let title = (base.toLowerCase().includes("#shorts") ? base : (base.slice(0, 88) + " #Shorts")).slice(0, 100);
+  if (usedTitles.has(title.toLowerCase())) {
+    const suffix = " (Part " + (index + 1) + ")";
+    const trimmed = base.replace(/\s*#shorts\s*/ig, "").slice(0, 88 - suffix.length).trim();
+    title = (trimmed + suffix + " #Shorts").slice(0, 100);
+  }
+  usedTitles.add(title.toLowerCase());
+
   const description = base + "\n\n#GTA6 #GTAVI #Shorts #Gaming #RockstarGames #ViceCity\nCurated & scheduled via Maktrox Studio.";
   const tags = [
     "GTA 6", "Grand Theft Auto VI", "GTA VI", "GTA 6 Gameplay", "Vice City",
@@ -284,7 +327,7 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
   <div class="card">
     <div class="row" style="margin-bottom:10px"><h2 style="flex:1;margin:0">Channel Schedule &amp; Recent Uploads</h2><button class="sec" onclick="loadVideos()" style="padding:5px 12px;font-size:12px">Refresh</button></div>
     <div style="overflow-x:auto">
-      <table><thead><tr><th>Title</th><th>Privacy / Scheduled</th><th>Link</th></tr></thead><tbody id="vidBody"><tr><td colspan="3" style="color:var(--mut)">Loading...</td></tr></tbody></table>
+      <table><thead><tr><th>Title</th><th>Status</th><th>Scheduled Date &amp; Time (IST)</th><th>Link</th></tr></thead><tbody id="vidBody"><tr><td colspan="4" style="color:var(--mut)">Loading...</td></tr></tbody></table>
     </div>
   </div>
 </main>
@@ -327,11 +370,38 @@ async function loadChart(){
     return '<div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:10px;padding:10px;min-width:0"><div style="font-weight:700;margin-bottom:4px">'+esc(day.day)+'</div><div style="font-size:11px;color:var(--mut);margin-bottom:8px">'+esc(day.vibe)+'</div><div style="display:flex;flex-direction:column;gap:4px">'+slots.map(s=>'<div class="slot-pill"><span>'+esc(s.time)+'</span><span style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(s.label)+'</span></div>').join('')+'</div></div>';
   }).join('');
 }
+function fmtIstDateTime(iso) {
+  if (!iso) return '&mdash;';
+  try {
+    const dt = new Date(iso);
+    if (isNaN(dt.getTime())) return esc(iso);
+    return esc(new Intl.DateTimeFormat('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      weekday: 'short',
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true
+    }).format(dt) + ' IST');
+  } catch (e) {
+    return esc(iso);
+  }
+}
+
 async function loadVideos(){
   try{
     const d = await fetch('/api/videos').then(x=>x.json());
     const rows = d.videos || [];
-    $('vidBody').innerHTML = rows.length ? rows.map(v => '<tr><td><b>'+esc(v.title)+'</b></td><td><span class="pill '+(v.privacy==='public'?'ok':'')+'">'+esc(v.privacy)+(v.publishAt?' &middot; '+esc(v.publishAt):'')+'</span></td><td><a href="https://youtu.be/'+encodeURIComponent(v.id)+'" target="_blank" style="color:#93c5fd">youtu.be/'+esc(v.id)+'</a></td></tr>').join('') : '<tr><td colspan="3" style="color:var(--mut)">No videos yet.</td></tr>';
+    $('vidBody').innerHTML = rows.length ? rows.map(v => {
+      const isSched = Boolean(v.publishAt);
+      const statusLabel = isSched ? 'Scheduled' : v.privacy;
+      const pillCls = v.privacy === 'public' ? 'ok' : '';
+      const pillStyle = isSched ? 'color:var(--warn);border-color:rgba(234,179,8,.4)' : '';
+      const schedCell = isSched ? '<span style="color:var(--ok);font-weight:600">' + fmtIstDateTime(v.publishAt) + '</span>' : '<span style="color:var(--mut)">Immediate / Published</span>';
+      return '<tr><td><b>'+esc(v.title)+'</b></td><td><span class="pill '+pillCls+'" style="'+pillStyle+'">'+esc(statusLabel)+'</span></td><td>'+schedCell+'</td><td><a href="https://youtu.be/'+encodeURIComponent(v.id)+'" target="_blank" style="color:#93c5fd">youtu.be/'+esc(v.id)+'</a></td></tr>';
+    }).join('') : '<tr><td colspan="4" style="color:var(--mut)">No videos yet.</td></tr>';
   }catch(e){}
 }
 async function publishDrive(){
@@ -451,8 +521,9 @@ export default {
         }
         const tok = await getAccessToken(env);
 
-        // Check already scheduled publishAt timestamps on channel to avoid slot collisions
+        // Check already scheduled publishAt timestamps & existing titles to avoid collisions/duplicates
         const booked = new Set();
+        const usedTitles = new Set();
         try {
           const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true", { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
           const pid = cr.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
@@ -460,17 +531,20 @@ export default {
             const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=50&playlistId=" + encodeURIComponent(pid), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
             const ids = (pr.items || []).map(i => i.snippet?.resourceId?.videoId).filter(Boolean);
             if (ids.length) {
-              const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=status&id=" + ids.join(","), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+              const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + ids.join(","), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
               for (const v of (vr.items || [])) {
                 if (v.status?.publishAt) booked.add(normalizeUtcIso(v.status.publishAt));
+                if (v.snippet?.title) usedTitles.add(String(v.snippet.title).toLowerCase());
               }
             }
           }
         } catch (e) {}
 
-        async function uploadOne(sourceUrl, fallbackHint) {
-          const seo = buildViralSeo(body.hint || body.custom_title || fallbackHint);
-          const title = (body.custom_title || seo.title).replace(/[<>]/g, "").slice(0, 100);
+        async function uploadOne(sourceUrl, fallbackHint, batchIdx = 0) {
+          const rawForSeo = body.custom_title || body.hint || fallbackHint;
+          const seo = buildViralSeo(rawForSeo, batchIdx, usedTitles);
+          let title = (body.custom_title ? (usedTitles.has(body.custom_title.toLowerCase()) ? body.custom_title.slice(0, 88) + " (Part " + (batchIdx + 1) + ")" : body.custom_title) : seo.title).replace(/[<>]/g, "").slice(0, 100);
+          usedTitles.add(title.toLowerCase());
           const tags = body.custom_tags ? body.custom_tags.split(",").map(s => s.trim()).filter(Boolean).slice(0, 20) : seo.tags;
 
           let privacyStatus = "private";
@@ -530,9 +604,10 @@ export default {
           const files = await listDriveFolderVideos(folderId, count);
           const uploaded = [];
           const errors = [];
-          for (const f of files) {
+          for (let idx = 0; idx < files.length; idx++) {
+            const f = files[idx];
             try {
-              const res = await uploadOne(f.id, f.name.replace(/\.[^.]+$/, ""));
+              const res = await uploadOne(f.id, f.name.replace(/\.[^.]+$/, ""), idx);
               uploaded.push(res);
             } catch (err) {
               errors.push(f.name + ": " + String(err.message || err));
