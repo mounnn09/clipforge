@@ -1,0 +1,46 @@
+{
+  "hardware": {
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+    "vram_total_mb": 8151,
+    "vram_baseline_mb": 0,
+    "vram_peak_mb": 0.0,
+    "vram_delta_mb": 0.0,
+    "ram_total_gb": 23.4,
+    "ram_baseline_gb": 12.32,
+    "ram_peak_gb": 12.36
+  },
+  "performance": {
+    "vision_scene_detection_sec": 98.88,
+    "audio_transcription_whisper_sec": 10.03,
+    "intelligent_ranking_sec": 0.0359,
+    "total_analysis_time_sec": 116.4,
+    "silent_video_processing_sec": 57.0
+  },
+  "clip_quality": {
+    "old_engine_fixed_durations": [
+      30.0,
+      30.0,
+      30.0
+    ],
+    "new_engine_dynamic_durations": [
+      45.53,
+      21.2,
+      15.17
+    ],
+    "old_titles": [
+      "GTA 6: The Only Way We're Going To Get Through This Is By",
+      "GTA 6: Insane Moment",
+      "GTA 6: She Tried To Make My Own Way"
+    ],
+    "new_titles": [
+      "GTA 6 Next-Gen Graphics: Vice City Neon Lighting & Reflections",
+      "GTA 6 Next-Gen Graphics: Vice City Neon Lighting & Reflections",
+      "GTA 6 Next-Gen Graphics: Vice City Neon Lighting & Reflections"
+    ],
+    "scores": [
+      95.1,
+      91.3,
+      85.5
+    ]
+  }
+}

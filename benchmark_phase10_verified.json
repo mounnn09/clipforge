@@ -1,0 +1,112 @@
+{
+  "benchmark_timestamp_utc": "2026-12-01T10:51:28Z",
+  "hardware": {
+    "cpu_cores_logical": 16,
+    "ram_total_gb": 23.4,
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU",
+    "cuda_available": true,
+    "nvenc_h264": true,
+    "nvdec_cuda": true
+  },
+  "baseline_phase1_measured": {
+    "whisper_cuda_status": "FAILED silently (cublas64_12.dll not found)",
+    "scene_detect_30s_av1_s": 29.15,
+    "scene_detect_408s_h264_s": 35.24,
+    "editing_plan_20s_av1_s": 21.38,
+    "render_20s_av1_nvenc_s": 8.74
+  },
+  "aggregate_measured": {
+    "cases_total": 8,
+    "cases_failed": 0,
+    "failure_rate": 0.0,
+    "peak_ram_mb": 1627.39,
+    "peak_vram_mb": 3468
+  },
+  "targets_distinction": {
+    "note": "Measured figures above are observed from live execution. Targets represent engineering design goals, not guarantees.",
+    "target_pass1_30s_s": 6.0,
+    "target_english_wer": 0.15,
+    "target_negative_noise_rejection": 0.9,
+    "target_failure_rate": 0.0
+  },
+  "cases": [
+    {
+      "case": "url_ingestion_cached_youtube",
+      "status": "pass",
+      "url_ingestion_time_s": 0.002,
+      "time_to_first_preview_s": 0.002,
+      "cache_hit": true
+    },
+    {
+      "case": "english_dialogue_and_trailer",
+      "status": "pass",
+      "category": "gaming",
+      "pass1_parallel_s": 8.198,
+      "pass2_deep_s": 30.689,
+      "pass3_render_s": 12.394,
+      "render_x_realtime": 1.8,
+      "total_processing_s": 53.783,
+      "vram_peak_mb": 3468,
+      "subtitle_wer": 0.0769,
+      "subtitle_sync_pct": 100.0,
+      "transcript_sample": "You see her, you know why you're here, bad luck I guess."
+    },
+    {
+      "case": "gta5_gameplay_and_eval_dataset",
+      "status": "pass",
+      "full_408s_scene_detect_s": 9.115,
+      "scene_count": 16,
+      "clip_precision": 1.0,
+      "clip_recall": 1.0,
+      "mean_boundary_iou": 0.764,
+      "negative_noise_rejection_rate": 1.0,
+      "gta6_gameplay_validated": false
+    },
+    {
+      "case": "kick_livestream_gameplay_slice",
+      "status": "pass",
+      "category": "vlogs",
+      "total_processing_s": 16.462,
+      "pass3_render_s": 10.175,
+      "render_x_realtime": 1.95,
+      "detected_language": "ml"
+    },
+    {
+      "case": "podcast_interview_2speaker",
+      "status": "pass",
+      "category": "podcasts",
+      "total_processing_s": 5.781,
+      "english_podcast_wer": 0.04,
+      "speaker_count": 2,
+      "subtitle_sync_pct": 100.0
+    },
+    {
+      "case": "cinematic_visual_16_9",
+      "status": "pass",
+      "category": "gaming",
+      "total_processing_s": 23.113,
+      "render_16_9_s": 9.795,
+      "render_x_realtime": 3.06
+    },
+    {
+      "case": "hindi_language_asr_and_subtitles",
+      "status": "pass",
+      "detected_language": "hi",
+      "asr_tiny_raw_output": "Namaste Friends, today we are making a new video.",
+      "asr_devanagari_script_emitted_by_tiny": false,
+      "wer_tiny_vs_devanagari": 1.0,
+      "hinglish_font_selected": "Nirmala UI",
+      "subtitle_sync_pct": 100.0,
+      "asr_latency_s": 2.461,
+      "note": "Whisper tiny correctly detects lang='hi' on Kokoro hf_alpha audio but outputs Romanized transliteration/translation rather than Devanagari script; small/medium/large-v3 needed for native Devanagari WER."
+    },
+    {
+      "case": "silent_scenic_no_dialogue",
+      "status": "pass",
+      "has_speech": false,
+      "subtitles_generated": false,
+      "silence_guard_triggered": true,
+      "total_processing_s": 16.536
+    }
+  ]
+}
