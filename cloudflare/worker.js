@@ -1,0 +1,412 @@
+﻿const TREND_CHART = {
+  0: { day: "Monday", vibe: "Lunch break & post-study wind-down", slots: [
+    { time: "12:15", label: "Lunch Break Scroll", priority: 2 },
+    { time: "18:30", label: "Post-Commute Peak", priority: 1 },
+    { time: "21:15", label: "Night Gaming Session", priority: 3 }
+  ]},
+  1: { day: "Tuesday", vibe: "Afternoon wrap-up & prime evening", slots: [
+    { time: "16:00", label: "Afternoon Wrap-Up", priority: 2 },
+    { time: "19:30", label: "Evening Prime Window", priority: 1 },
+    { time: "21:30", label: "Late-Evening Gaming", priority: 3 }
+  ]},
+  2: { day: "Wednesday", vibe: "Mid-week afternoon & evening retention", slots: [
+    { time: "15:15", label: "Mid-Afternoon Drop", priority: 2 },
+    { time: "19:30", label: "Evening Peak", priority: 1 },
+    { time: "21:45", label: "Late-Night Scroll", priority: 3 }
+  ]},
+  3: { day: "Thursday", vibe: "Pre-weekend buildup & night gaming", slots: [
+    { time: "17:00", label: "Pre-Evening Boost", priority: 2 },
+    { time: "20:00", label: "Prime Night Peak", priority: 1 },
+    { time: "22:00", label: "Late-Night Gaming", priority: 3 }
+  ]},
+  4: { day: "Friday", vibe: "Peak Weekend Eve traffic", slots: [
+    { time: "16:00", label: "Friday Prime Surge", priority: 1 },
+    { time: "19:00", label: "Weekend Kickoff", priority: 2 },
+    { time: "21:45", label: "Late-Night Marathon", priority: 3 }
+  ]},
+  5: { day: "Saturday", vibe: "Weekend morning & prime night", slots: [
+    { time: "11:30", label: "Weekend Morning Scroll", priority: 2 },
+    { time: "18:00", label: "Saturday Prime Evening", priority: 1 },
+    { time: "21:00", label: "Saturday Night Peak", priority: 3 }
+  ]},
+  6: { day: "Sunday", vibe: "Massive Sunday evening Shorts wave", slots: [
+    { time: "10:30", label: "Sunday Morning Peak", priority: 2 },
+    { time: "18:30", label: "Sunday Evening Surge", priority: 1 },
+    { time: "21:00", label: "Pre-Monday Wind-Down", priority: 3 }
+  ]}
+};
+
+function json(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", "Access-Control-Allow-Origin": "*" }
+  });
+}
+
+async function getAccessToken(env) {
+  if (!env.YT_CLIENT_ID || !env.YT_CLIENT_SECRET || !env.YT_REFRESH_TOKEN) {
+    throw new Error("YouTube OAuth secrets not configured on Worker.");
+  }
+  const resp = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.YT_CLIENT_ID,
+      client_secret: env.YT_CLIENT_SECRET,
+      refresh_token: env.YT_REFRESH_TOKEN,
+      grant_type: "refresh_token"
+    })
+  });
+  const data = await resp.json();
+  if (!resp.ok || !data.access_token) {
+    throw new Error("OAuth token refresh failed: " + JSON.stringify(data));
+  }
+  return data.access_token;
+}
+
+function nextTrendSlots(count, perDay, bookedUtcSet) {
+  const per = Math.max(1, Math.min(3, Number(perDay || 3)));
+  const istOffsetMs = 5.5 * 3600 * 1000;
+  const nowUtc = Date.now();
+  const minUtc = nowUtc + 35 * 60 * 1000;
+  const nowIst = new Date(nowUtc + istOffsetMs);
+  const out = [];
+  for (let dOff = 0; dOff < 30 && out.length < count; dOff++) {
+    const dayIst = new Date(Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate() + dOff));
+    const pyWd = (dayIst.getUTCDay() + 6) % 7;
+    const cfg = TREND_CHART[pyWd];
+    const picked = [...cfg.slots].sort((a, b) => a.priority - b.priority).slice(0, per).sort((a, b) => a.time.localeCompare(b.time));
+    for (const sl of picked) {
+      const [hh, mm] = sl.time.split(":").map(Number);
+      const slotUtcMs = Date.UTC(dayIst.getUTCFullYear(), dayIst.getUTCMonth(), dayIst.getUTCDate(), hh, mm) - istOffsetMs;
+      if (slotUtcMs <= minUtc) continue;
+      const utcIso = new Date(slotUtcMs).toISOString().replace(".000Z", "Z");
+      if (bookedUtcSet.has(utcIso)) continue;
+      bookedUtcSet.add(utcIso);
+      const istDisp = new Date(slotUtcMs + istOffsetMs).toISOString().slice(0, 16).replace("T", " ") + " IST";
+      out.push({ day: cfg.day, slot_label: sl.label, time_local: sl.time, publish_at_local: istDisp, publish_at_utc: utcIso });
+      if (out.length >= count) break;
+    }
+  }
+  return out;
+}
+
+function buildViralSeo(rawHint) {
+  const clean = String(rawHint || "GTA 6 Gameplay Moment").replace(/[<>]/g, "").replace(/[_-]+/g, " ").trim();
+  const base = clean.length > 5 ? clean : "Insane GTA 6 Next-Gen Detail";
+  const title = (base.toLowerCase().includes("#shorts") ? base : (base.slice(0, 88) + " #Shorts")).slice(0, 100);
+  const description = base + "\n\n#GTA6 #GTAVI #Shorts #Gaming #RockstarGames #ViceCity\nCurated & scheduled via Maktrox Studio.";
+  const tags = [
+    "GTA 6", "Grand Theft Auto VI", "GTA VI", "GTA 6 Gameplay", "Vice City",
+    "Rockstar Games", "GTA 6 Secrets", "GTA 6 Details", "YouTube Shorts",
+    "Gaming Shorts", "Viral Shorts", "Open World Games", "Next Gen Gaming", "PS5 Gaming"
+  ];
+  return { title, description, tags };
+}
+
+function extractDriveFileId(url) {
+  const s = String(url || "").trim();
+  const m1 = s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (m1) return m1[1];
+  const m2 = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (m2) return m2[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return null;
+}
+
+async function resolveDriveStream(url) {
+  const fid = extractDriveFileId(url);
+  if (!fid) {
+    const r = await fetch(url, { redirect: "follow" });
+    if (!r.ok) throw new Error("Failed to fetch video URL: HTTP " + r.status);
+    return r;
+  }
+  const dlUrl = "https://drive.usercontent.google.com/download?id=" + encodeURIComponent(fid) + "&export=download&confirm=t";
+  let r = await fetch(dlUrl, { redirect: "follow" });
+  const ct = (r.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("text/html")) {
+    const fallbackUrl = "https://drive.google.com/uc?export=download&confirm=t&id=" + encodeURIComponent(fid);
+    r = await fetch(fallbackUrl, { redirect: "follow" });
+  }
+  if (!r.ok) throw new Error("Google Drive download failed (ensure file is shared as Anyone with link): HTTP " + r.status);
+  const ct2 = (r.headers.get("content-type") || "").toLowerCase();
+  if (ct2.includes("text/html")) {
+    throw new Error("Google Drive returned HTML instead of video. Make sure link sharing is 'Anyone with the link' and points to a video file.");
+  }
+  return r;
+}
+
+const HTML = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maktrox Studio - 24/7 Cloud Shorts Automation</title>
+<style>
+:root{--bg:#09090b;--card:rgba(24,24,27,.68);--line:rgba(255,255,255,.09);--tx:#fafafa;--mut:#a1a1aa;--ok:#22c55e;--warn:#eab308;--err:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(65% 40% at 50% 0%,rgba(255,255,255,.045),transparent 70%),var(--bg);color:var(--tx);font:14px/1.5 Inter,system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 24px;border-bottom:1px solid var(--line);background:rgba(9,9,11,.78);backdrop-filter:blur(18px);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+h1{font-size:19px;margin:0;flex:1}
+main{max-width:1180px;margin:0 auto;padding:22px;display:grid;gap:18px}
+.card{background:var(--card);backdrop-filter:blur(18px);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 12px 32px rgba(0,0,0,.35)}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.07em;color:var(--mut);margin:0 0 12px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+input,textarea,select{width:100%;background:rgba(9,9,11,.7);color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 12px;font:inherit}
+button{background:#fafafa;color:#09090b;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button:hover{background:#e4e4e7}
+button.sec{background:rgba(255,255,255,.06);color:var(--tx);border:1px solid var(--line)}
+.pill{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--mut);display:inline-flex;align-items:center;gap:6px}
+.ok{color:var(--ok);border-color:rgba(34,197,94,.4)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:820px){.two{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
+</style>
+</head>
+<body>
+<header>
+  <h1><b>Maktrox</b> Studio <span class="pill ok">24/7 Cloudflare Cloud</span></h1>
+  <span id="ytBadge" class="pill">Checking YouTube...</span>
+</header>
+<main>
+  <div class="card">
+    <h2>Publish &amp; Schedule Pre-Edited Drive Video (Works Even When Your PC Is OFF)</h2>
+    <p style="color:var(--mut);margin-top:0;font-size:13px">Paste a Google Drive video link (shared as <i>Anyone with the link</i>). Maktrox Studio streams it directly to YouTube with viral SEO Title, Description &amp; Tags and schedules it on the 7-Day Trend Chart.</p>
+    <div class="two">
+      <div>
+        <label style="font-size:12px;font-weight:600">Google Drive Video URL (or Direct MP4 URL)</label>
+        <input id="drvUrl" placeholder="https://drive.google.com/file/d/.../view" style="margin-top:4px;margin-bottom:10px">
+        <label style="font-size:12px;font-weight:600">Video Topic / Title Hint (for Auto Viral SEO)</label>
+        <input id="vidHint" placeholder="e.g. GTA 6 Lucia & Jason Vice City Police Chase" style="margin-top:4px;margin-bottom:10px">
+        <div class="row">
+          <select id="perDay" style="width:auto" onchange="loadChart()">
+            <option value="3" selected>3 Videos / Day (Trend Slots)</option>
+            <option value="2">2 Videos / Day (Trend Slots)</option>
+          </select>
+          <select id="pubMode" style="width:auto">
+            <option value="schedule" selected>Auto-Schedule Next Trend Slot (publishAt)</option>
+            <option value="public">Publish Public Immediately</option>
+            <option value="private">Upload Private</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <label style="font-size:12px;font-weight:600">Custom Title (optional â€” leave blank for Auto Viral SEO)</label>
+        <input id="customTitle" placeholder="Leave blank to auto-generate #Shorts title" style="margin-top:4px;margin-bottom:10px">
+        <label style="font-size:12px;font-weight:600">Custom Tags (comma-separated, optional)</label>
+        <input id="customTags" placeholder="GTA 6, Vice City, Rockstar Games, Shorts" style="margin-top:4px;margin-bottom:10px">
+        <button id="goBtn" onclick="publishDrive()" style="width:100%;margin-top:4px">Upload &amp; Schedule to YouTube (24/7 Cloud)</button>
+      </div>
+    </div>
+    <div id="statusMsg" style="margin-top:12px;font-size:13px;color:var(--mut)"></div>
+  </div>
+
+  <div class="card">
+    <h2>7-Day YouTube Shorts Publishing Trend Chart (IST)</h2>
+    <div id="chartGrid" class="grid"></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:10px"><h2 style="flex:1;margin:0">Channel Schedule &amp; Recent Uploads</h2><button class="sec" onclick="loadVideos()" style="padding:5px 12px;font-size:12px">Refresh</button></div>
+    <div style="overflow-x:auto">
+      <table><thead><tr><th>Title</th><th>Privacy / Scheduled</th><th>Link</th></tr></thead><tbody id="vidBody"><tr><td colspan="3" style="color:var(--mut)">Loading...</td></tr></tbody></table>
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+async function loadStatus(){
+  try{
+    const r = await fetch('/api/youtube/status').then(x=>x.json());
+    const b = $('ytBadge');
+    if(r.authenticated && r.channel){ b.className='pill ok'; b.textContent='YouTube âœ“ '+r.channel.title+' ('+(r.channel.custom_url||'')+')'; }
+    else { b.textContent='YouTube: '+(r.error||'Not configured'); }
+  }catch(e){}
+}
+async function loadChart(){
+  const per = $('perDay').value || 3;
+  const d = await fetch('/api/trend-chart?videos_per_day='+per).then(x=>x.json());
+  $('chartGrid').innerHTML = (d.weekly_chart||[]).map(day => {
+    const slots = [...day.slots].sort((a,b)=>a.priority-b.priority).slice(0,Number(per)).sort((a,b)=>a.time.localeCompare(b.time));
+    return '<div style="background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:10px;padding:10px"><div style="font-weight:700;margin-bottom:4px">'+day.day+'</div><div style="font-size:11px;color:var(--mut);margin-bottom:8px">'+day.vibe+'</div><div style="display:flex;flex-direction:column;gap:4px">'+slots.map(s=>'<span class="pill ok" style="font-size:11px;justify-content:space-between">'+s.time+' IST <span>'+s.label+'</span></span>').join('')+'</div></div>';
+  }).join('');
+}
+async function loadVideos(){
+  try{
+    const d = await fetch('/api/videos').then(x=>x.json());
+    const rows = d.videos || [];
+    $('vidBody').innerHTML = rows.length ? rows.map(v => '<tr><td><b>'+v.title+'</b></td><td><span class="pill '+(v.privacy==='public'?'ok':'')+'">'+v.privacy+(v.publishAt?' Â· '+v.publishAt:'')+'</span></td><td><a href="https://youtu.be/'+v.id+'" target="_blank" style="color:#93c5fd">youtu.be/'+v.id+'</a></td></tr>').join('') : '<tr><td colspan="3" style="color:var(--mut)">No videos yet.</td></tr>';
+  }catch(e){}
+}
+async function publishDrive(){
+  const url = $('drvUrl').value.trim();
+  if(!url){ alert('Paste a Google Drive video URL first.'); return; }
+  $('goBtn').disabled=true; $('statusMsg').textContent='Streaming video from Google Drive directly to YouTube...';
+  try{
+    const res = await fetch('/api/publish-drive',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        drive_url: url,
+        hint: $('vidHint').value.trim(),
+        custom_title: $('customTitle').value.trim(),
+        custom_tags: $('customTags').value.trim(),
+        videos_per_day: Number($('perDay').value||3),
+        mode: $('pubMode').value
+      })
+    }).then(x=>x.json());
+    if(res.error) throw new Error(res.error);
+    $('statusMsg').innerHTML = 'âœ… <b>Success!</b> Uploaded <b>'+res.title+'</b> ('+res.privacy+(res.publish_at_local?' Â· '+res.publish_at_local:'')+') â€” <a href="'+res.url+'" target="_blank" style="color:#93c5fd">'+res.url+'</a>';
+    $('drvUrl').value='';
+    loadVideos();
+  }catch(e){ $('statusMsg').textContent='âŒ Error: '+e.message; }
+  $('goBtn').disabled=false;
+}
+loadStatus(); loadChart(); loadVideos();
+</script>
+</body></html>`;
+
+export default {
+  async fetch(request, env) {
+    const u = new URL(request.url);
+    if (u.pathname === "/" || u.pathname === "/index.html") {
+      return new Response(HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+    if (u.pathname === "/api/trend-chart") {
+      const per = Number(u.searchParams.get("videos_per_day") || 3);
+      return json({
+        timezone: "Asia/Kolkata",
+        videos_per_day: per,
+        weekly_chart: Object.keys(TREND_CHART).map(k => ({ weekday: Number(k), ...TREND_CHART[k] })),
+        next_slots_preview: nextTrendSlots(Math.max(3, per * 3), per, new Set())
+      });
+    }
+    if (u.pathname === "/api/youtube/status") {
+      try {
+        const tok = await getAccessToken(env);
+        const r = await fetch("https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true", {
+          headers: { Authorization: "Bearer " + tok }
+        });
+        const d = await r.json();
+        const ch = (d.items || [])[0];
+        if (!ch) return json({ authenticated: true, channel: null });
+        return json({
+          authenticated: true,
+          channel: {
+            id: ch.id,
+            title: ch.snippet?.title,
+            custom_url: ch.snippet?.customUrl,
+            subscribers: ch.statistics?.subscriberCount,
+            videos: ch.statistics?.videoCount
+          }
+        });
+      } catch (e) {
+        return json({ authenticated: false, error: String(e.message || e) });
+      }
+    }
+    if (u.pathname === "/api/videos") {
+      try {
+        const tok = await getAccessToken(env);
+        const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true", {
+          headers: { Authorization: "Bearer " + tok }
+        }).then(x => x.json());
+        const pid = cr.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+        if (!pid) return json({ videos: [] });
+        const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet,status&maxResults=15&playlistId=" + encodeURIComponent(pid), {
+          headers: { Authorization: "Bearer " + tok }
+        }).then(x => x.json());
+        const ids = (pr.items || []).map(i => i.snippet?.resourceId?.videoId).filter(Boolean);
+        if (!ids.length) return json({ videos: [] });
+        const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=snippet,status&id=" + ids.join(","), {
+          headers: { Authorization: "Bearer " + tok }
+        }).then(x => x.json());
+        const videos = (vr.items || []).map(v => ({
+          id: v.id,
+          title: v.snippet?.title,
+          privacy: v.status?.privacyStatus,
+          publishAt: v.status?.publishAt || null
+        }));
+        return json({ videos });
+      } catch (e) {
+        return json({ videos: [], error: String(e.message || e) });
+      }
+    }
+    if (u.pathname === "/api/publish-drive" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const tok = await getAccessToken(env);
+        const seo = buildViralSeo(body.hint || body.custom_title);
+        const title = (body.custom_title || seo.title).replace(/[<>]/g, "").slice(0, 100);
+        const tags = body.custom_tags ? body.custom_tags.split(",").map(s => s.trim()).filter(Boolean).slice(0, 20) : seo.tags;
+
+        // Check already scheduled publishAt timestamps on channel to avoid slot collisions
+        const booked = new Set();
+        try {
+          const cr = await fetch("https://www.googleapis.com/youtube/v3/channels?part=contentDetails&mine=true", { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+          const pid = cr.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+          if (pid) {
+            const pr = await fetch("https://www.googleapis.com/youtube/v3/playlistItems?part=snippet&maxResults=15&playlistId=" + encodeURIComponent(pid), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+            const ids = (pr.items || []).map(i => i.snippet?.resourceId?.videoId).filter(Boolean);
+            if (ids.length) {
+              const vr = await fetch("https://www.googleapis.com/youtube/v3/videos?part=status&id=" + ids.join(","), { headers: { Authorization: "Bearer " + tok } }).then(x => x.json());
+              for (const v of (vr.items || [])) { if (v.status?.publishAt) booked.add(v.status.publishAt); }
+            }
+          }
+        } catch (e) {}
+
+        let privacyStatus = "private";
+        let publishAt = null;
+        let publishAtLocal = null;
+        if (body.mode === "public") privacyStatus = "public";
+        else if (body.mode === "schedule") {
+          const slot = nextTrendSlots(1, body.videos_per_day || 3, booked)[0];
+          publishAt = slot.publish_at_utc;
+          publishAtLocal = slot.publish_at_local;
+        }
+
+        const driveResp = await resolveDriveStream(body.drive_url);
+        const contentLen = driveResp.headers.get("content-length");
+
+        const ytMeta = {
+          snippet: { title, description: seo.description, tags, categoryId: "20" },
+          status: { privacyStatus, selfDeclaredMadeForKids: false, ...(publishAt ? { publishAt } : {}) }
+        };
+        const initHeaders = {
+          Authorization: "Bearer " + tok,
+          "Content-Type": "application/json; charset=UTF-8",
+          "X-Upload-Content-Type": "video/mp4"
+        };
+        if (contentLen) initHeaders["X-Upload-Content-Length"] = contentLen;
+
+        const initResp = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+          method: "POST",
+          headers: initHeaders,
+          body: JSON.stringify(ytMeta)
+        });
+        if (!initResp.ok) throw new Error("YouTube upload init failed: " + await initResp.text());
+        const uploadUrl = initResp.headers.get("location");
+        if (!uploadUrl) throw new Error("YouTube did not return resumable upload location.");
+
+        const putHeaders = { "Content-Type": "video/mp4" };
+        if (contentLen) putHeaders["Content-Length"] = contentLen;
+        const putResp = await fetch(uploadUrl, { method: "PUT", headers: putHeaders, body: driveResp.body });
+        const upData = await putResp.json();
+        if (!putResp.ok || !upData.id) throw new Error("YouTube upload failed: " + JSON.stringify(upData));
+
+        return json({
+          ok: true,
+          id: upData.id,
+          url: "https://youtu.be/" + upData.id,
+          title,
+          privacy: privacyStatus,
+          publish_at_utc: publishAt,
+          publish_at_local: publishAtLocal
+        });
+      } catch (e) {
+        return json({ error: String(e.message || e) }, 400);
+      }
+    }
+    return new Response("Not Found", { status: 404 });
+  }
+};

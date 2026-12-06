@@ -1,0 +1,8 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "maktrox-studio",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": true
+}

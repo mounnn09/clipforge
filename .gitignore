@@ -25,7 +25,6 @@ __pycache__/
 *.mp4
 
 
-.github/workflows/
 
 
 inference_trace.jsonl
