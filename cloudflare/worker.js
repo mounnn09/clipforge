@@ -304,7 +304,7 @@ async function loadVideos(){
 async function publishDrive(){
   const url = $('drvUrl').value.trim();
   if(!url){ setStatus('Please paste a Google Drive or direct MP4 video URL first.', 'err'); $('drvUrl').focus(); return; }
-  if(!/^https?:\\/\\//i.test(url) && !/^[a-zA-Z0-9_-]{20,}$/.test(url)){
+  if(!(/^https?:/i.test(url) && url.includes('://')) && !/^[a-zA-Z0-9_-]{20,}$/.test(url)){
     setStatus('Invalid URL format. Paste a full https://drive.google.com/... link.', 'err');
     $('drvUrl').focus();
     return;
