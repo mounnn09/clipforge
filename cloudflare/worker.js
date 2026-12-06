@@ -118,6 +118,39 @@ function buildViralSeo(rawHint) {
   return { title, description, tags };
 }
 
+function extractDriveFolderId(url) {
+  const s = String(url || "").trim();
+  const m = s.match(/\/folders\/([a-zA-Z0-9_-]+)/);
+  return m ? m[1] : null;
+}
+
+async function listDriveFolderVideos(folderId, limit = 3) {
+  const viewUrl = "https://drive.google.com/embeddedfolderview?id=" + encodeURIComponent(folderId) + "#list";
+  const r = await fetch(viewUrl, { redirect: "follow" });
+  if (!r.ok) throw new Error("Failed to read Google Drive folder (ensure it is shared as Anyone with the link): HTTP " + r.status);
+  const html = await r.text();
+  const parts = html.split(/<div class="flip-entry" id="entry-/);
+  const videos = [];
+  const seen = new Set();
+  for (let i = 1; i < parts.length && videos.length < limit; i++) {
+    const chunk = parts[i];
+    const idMatch = chunk.match(/^([a-zA-Z0-9_-]+)"/);
+    if (!idMatch) continue;
+    const fid = idMatch[1];
+    if (seen.has(fid)) continue;
+    const titleMatch = chunk.match(/class="flip-entry-title">([^<]+)</);
+    const name = titleMatch ? titleMatch[1].trim() : fid;
+    const isVideo = /type\/video\//i.test(chunk) || /alt="Video"/i.test(chunk) || /\.(mp4|mov|mkv|webm)$/i.test(name);
+    if (!isVideo) continue;
+    seen.add(fid);
+    videos.push({ id: fid, name });
+  }
+  if (!videos.length) {
+    throw new Error("No public video files found in this Google Drive folder.");
+  }
+  return videos;
+}
+
 function extractDriveFileId(url) {
   const s = String(url || "").trim();
   const m1 = s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
@@ -215,8 +248,8 @@ th,td{padding:8px;border-bottom:1px solid var(--line);text-align:left}
     <p style="color:var(--mut);margin-top:0;font-size:13px">Paste a Google Drive video link (shared as <i>Anyone with the link</i>). Maktrox Studio streams it directly to YouTube with viral SEO Title, Description &amp; Tags and schedules it on the 7-Day Trend Chart.</p>
     <div class="two">
       <div>
-        <label for="drvUrl" style="font-size:12px;font-weight:600">Google Drive Video URL (or Direct MP4 URL)</label>
-        <input id="drvUrl" type="url" placeholder="https://drive.google.com/file/d/.../view" style="margin-top:4px;margin-bottom:10px">
+        <label for="drvUrl" style="font-size:12px;font-weight:600">Google Drive Video or Folder URL (or Direct MP4 URL)</label>
+        <input id="drvUrl" type="url" placeholder="https://drive.google.com/drive/folders/... or .../file/d/.../view" style="margin-top:4px;margin-bottom:10px">
         <label for="vidHint" style="font-size:12px;font-weight:600">Video Topic / Title Hint (for Auto Viral SEO)</label>
         <input id="vidHint" placeholder="e.g. GTA 6 Lucia & Jason Vice City Police Chase" style="margin-top:4px;margin-bottom:10px">
         <div class="row">
@@ -325,8 +358,15 @@ async function publishDrive(){
       })
     }).then(x=>x.json());
     if(res.error) throw new Error(res.error);
-    setStatus('\\u2705 <b>Success!</b> Uploaded <b>'+esc(res.title)+'</b> ('+esc(res.privacy)+(res.publish_at_local?' &middot; '+esc(res.publish_at_local):'')+') &mdash; <a href="'+esc(res.url)+'" target="_blank" style="color:#93c5fd">'+esc(res.url)+'</a>', 'ok');
+    if(res.batch && Array.isArray(res.uploaded)){
+      const itemsHtml = res.uploaded.map(u => '<li><b>'+esc(u.title)+'</b> ('+esc(u.privacy)+(u.publish_at_local?' &middot; '+esc(u.publish_at_local):'')+') &mdash; <a href="'+esc(u.url)+'" target="_blank" style="color:#93c5fd">'+esc(u.url)+'</a></li>').join('');
+      const errHtml = (res.errors && res.errors.length) ? '<div style="color:var(--warn);margin-top:6px">Skipped/Errors: '+res.errors.map(esc).join('; ')+'</div>' : '';
+      setStatus('\\u2705 <b>Batch Complete!</b> Scheduled '+res.uploaded.length+' video(s):<ul style="margin:6px 0 0 18px;padding:0">'+itemsHtml+'</ul>'+errHtml, 'ok');
+    } else {
+      setStatus('\\u2705 <b>Success!</b> Uploaded <b>'+esc(res.title)+'</b> ('+esc(res.privacy)+(res.publish_at_local?' &middot; '+esc(res.publish_at_local):'')+') &mdash; <a href="'+esc(res.url)+'" target="_blank" style="color:#93c5fd">'+esc(res.url)+'</a>', 'ok');
+    }
     $('drvUrl').value='';
+    loadChart();
     loadVideos();
   }catch(e){ setStatus('\\u274c Error: '+esc(e.message), 'err'); }
   $('goBtn').disabled=false;
@@ -410,9 +450,6 @@ export default {
           throw new Error("drive_url is required.");
         }
         const tok = await getAccessToken(env);
-        const seo = buildViralSeo(body.hint || body.custom_title);
-        const title = (body.custom_title || seo.title).replace(/[<>]/g, "").slice(0, 100);
-        const tags = body.custom_tags ? body.custom_tags.split(",").map(s => s.trim()).filter(Boolean).slice(0, 20) : seo.tags;
 
         // Check already scheduled publishAt timestamps on channel to avoid slot collisions
         const booked = new Set();
@@ -431,55 +468,83 @@ export default {
           }
         } catch (e) {}
 
-        let privacyStatus = "private";
-        let publishAt = null;
-        let publishAtLocal = null;
-        if (body.mode === "public") privacyStatus = "public";
-        else if (body.mode === "schedule") {
-          const slot = nextTrendSlots(1, body.videos_per_day || 3, booked)[0];
-          if (!slot) throw new Error("No available trend slots found in the next 30 days.");
-          publishAt = slot.publish_at_utc;
-          publishAtLocal = slot.publish_at_local;
+        async function uploadOne(sourceUrl, fallbackHint) {
+          const seo = buildViralSeo(body.hint || body.custom_title || fallbackHint);
+          const title = (body.custom_title || seo.title).replace(/[<>]/g, "").slice(0, 100);
+          const tags = body.custom_tags ? body.custom_tags.split(",").map(s => s.trim()).filter(Boolean).slice(0, 20) : seo.tags;
+
+          let privacyStatus = "private";
+          let publishAt = null;
+          let publishAtLocal = null;
+          if (body.mode === "public") privacyStatus = "public";
+          else if (body.mode === "schedule") {
+            const slot = nextTrendSlots(1, body.videos_per_day || 3, booked)[0];
+            if (!slot) throw new Error("No available trend slots found in the next 30 days.");
+            publishAt = slot.publish_at_utc;
+            publishAtLocal = slot.publish_at_local;
+          }
+
+          const driveResp = await resolveDriveStream(sourceUrl);
+          const contentLen = driveResp.headers.get("content-length");
+
+          const ytMeta = {
+            snippet: { title, description: seo.description, tags, categoryId: "20" },
+            status: { privacyStatus, selfDeclaredMadeForKids: false, ...(publishAt ? { publishAt } : {}) }
+          };
+          const initHeaders = {
+            Authorization: "Bearer " + tok,
+            "Content-Type": "application/json; charset=UTF-8",
+            "X-Upload-Content-Type": "video/mp4"
+          };
+          if (contentLen) initHeaders["X-Upload-Content-Length"] = contentLen;
+
+          const initResp = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+            method: "POST",
+            headers: initHeaders,
+            body: JSON.stringify(ytMeta)
+          });
+          if (!initResp.ok) throw new Error("YouTube upload init failed: " + await initResp.text());
+          const uploadUrl = initResp.headers.get("location");
+          if (!uploadUrl) throw new Error("YouTube did not return resumable upload location.");
+
+          const putHeaders = { "Content-Type": "video/mp4" };
+          if (contentLen) putHeaders["Content-Length"] = contentLen;
+          const putResp = await fetch(uploadUrl, { method: "PUT", headers: putHeaders, body: driveResp.body });
+          const upData = await putResp.json();
+          if (!putResp.ok || !upData.id) throw new Error("YouTube upload failed: " + JSON.stringify(upData));
+
+          return {
+            ok: true,
+            id: upData.id,
+            url: "https://youtu.be/" + upData.id,
+            title,
+            privacy: privacyStatus,
+            publish_at_utc: publishAt,
+            publish_at_local: publishAtLocal
+          };
         }
 
-        const driveResp = await resolveDriveStream(body.drive_url);
-        const contentLen = driveResp.headers.get("content-length");
+        const folderId = extractDriveFolderId(body.drive_url);
+        if (folderId) {
+          const count = Math.max(1, Math.min(5, Number(body.max_videos || body.videos_per_day || 3)));
+          const files = await listDriveFolderVideos(folderId, count);
+          const uploaded = [];
+          const errors = [];
+          for (const f of files) {
+            try {
+              const res = await uploadOne(f.id, f.name.replace(/\.[^.]+$/, ""));
+              uploaded.push(res);
+            } catch (err) {
+              errors.push(f.name + ": " + String(err.message || err));
+            }
+          }
+          if (!uploaded.length) {
+            throw new Error("All folder uploads failed: " + errors.join("; "));
+          }
+          return json({ ok: true, batch: true, uploaded, errors });
+        }
 
-        const ytMeta = {
-          snippet: { title, description: seo.description, tags, categoryId: "20" },
-          status: { privacyStatus, selfDeclaredMadeForKids: false, ...(publishAt ? { publishAt } : {}) }
-        };
-        const initHeaders = {
-          Authorization: "Bearer " + tok,
-          "Content-Type": "application/json; charset=UTF-8",
-          "X-Upload-Content-Type": "video/mp4"
-        };
-        if (contentLen) initHeaders["X-Upload-Content-Length"] = contentLen;
-
-        const initResp = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
-          method: "POST",
-          headers: initHeaders,
-          body: JSON.stringify(ytMeta)
-        });
-        if (!initResp.ok) throw new Error("YouTube upload init failed: " + await initResp.text());
-        const uploadUrl = initResp.headers.get("location");
-        if (!uploadUrl) throw new Error("YouTube did not return resumable upload location.");
-
-        const putHeaders = { "Content-Type": "video/mp4" };
-        if (contentLen) putHeaders["Content-Length"] = contentLen;
-        const putResp = await fetch(uploadUrl, { method: "PUT", headers: putHeaders, body: driveResp.body });
-        const upData = await putResp.json();
-        if (!putResp.ok || !upData.id) throw new Error("YouTube upload failed: " + JSON.stringify(upData));
-
-        return json({
-          ok: true,
-          id: upData.id,
-          url: "https://youtu.be/" + upData.id,
-          title,
-          privacy: privacyStatus,
-          publish_at_utc: publishAt,
-          publish_at_local: publishAtLocal
-        });
+        return json(await uploadOne(body.drive_url, ""));
       } catch (e) {
         return json({ error: String(e.message || e) }, 400);
       }
