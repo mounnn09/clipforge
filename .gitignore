@@ -27,3 +27,6 @@ __pycache__/
 
 .github/workflows/
 
+
+inference_trace.jsonl
+
