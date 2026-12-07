@@ -723,9 +723,16 @@ export default {
         }
 
         async function uploadOne(sourceUrl, fallbackHint, batchIdx = 0) {
-          const rawForSeo = body.custom_title || body.hint || fallbackHint;
-          const seo = buildViralSeo(rawForSeo, batchIdx, usedTitles);
-          let title = (body.custom_title ? (usedTitles.has(body.custom_title.toLowerCase()) ? body.custom_title.slice(0, 88) + " (Part " + (batchIdx + 1) + ")" : body.custom_title) : seo.title).replace(/[<>]/g, "").slice(0, 100);
+          const seo = buildViralSeo(body.hint || fallbackHint, batchIdx, usedTitles);
+          let title;
+          if (body.custom_title) {
+            const cleanCustom = String(body.custom_title).replace(/[<>]/g, "").trim();
+            title = (usedTitles.has(cleanCustom.toLowerCase())
+              ? cleanCustom.slice(0, 88) + " (Part " + (batchIdx + 1) + ")"
+              : cleanCustom).slice(0, 100);
+          } else {
+            title = seo.title;
+          }
           usedTitles.add(title.toLowerCase());
           const tags = body.custom_tags ? body.custom_tags.split(",").map(s => s.trim()).filter(Boolean).slice(0, 20) : seo.tags;
 
